@@ -16,6 +16,11 @@
 - **Usage graphs:** CPU, GPU and RAM of each user for the last 6 hours, and when someone was playing.
 - **Game mode:** while someone plays, Windows Update is paused inside that user and its VM gets a bit more CPU priority on the PC.
 
+### Changed
+
+- **New layout for the user cards:** each user is now one wide card with its screen and Moonlight address on the left and its usage, details and actions on the right, so everything fits without scrolling. Usage is shown as a 2 × 2 grid, notices take the full width at the bottom, and buttons fade in on hover.
+- The website has a “What's new” section and new questions about limits, the web panel and backups.
+
 ### Fixed
 
 - Starting two users at the same time right after Windows starts could fail on one of them ("a network with this name already exists"), because both tried to create the users' network.

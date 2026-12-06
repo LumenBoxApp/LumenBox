@@ -285,7 +285,25 @@ footer p{max-width:720px}
 .lang svg{width:16px;height:16px;flex:none}
 .lang select{appearance:none;-webkit-appearance:none;background:transparent;border:0;color:var(--text);font:600 14px var(--font);cursor:pointer;outline:none;padding-right:2px}
 .lang select option{background:var(--panel);color:var(--text)}
-.lang:focus-within{border-color:var(--blend)}</style>
+.lang:focus-within{border-color:var(--blend)}
+
+/* What's new */
+.new-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:48px}
+.nw{position:relative;padding:22px 20px 20px;border-radius:16px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(21,26,44,.8),rgba(14,18,32,.8));transition:transform .25s,border-color .25s}
+.nw:hover{transform:translateY(-3px);border-color:#34406a}
+.nw .ni{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;margin-bottom:16px;background:linear-gradient(140deg,rgba(30,232,255,.16),rgba(155,77,255,.16));border:1px solid rgba(108,99,255,.35)}
+.nw .ni svg{width:20px;height:20px;color:var(--cyan)}
+.nw h4{font-size:15.5px;margin-bottom:6px}
+.nw p{font-size:13.5px;color:var(--muted)}
+.nw.wide{grid-column:span 2;display:grid;grid-template-columns:auto 1fr;gap:0 18px;align-items:start;align-content:center;padding:26px;border-color:rgba(30,232,255,.35);background:linear-gradient(160deg,rgba(30,232,255,.08),rgba(155,77,255,.08))}
+.nw.wide h4{font-size:18px}
+.nw.wide p{font-size:14.5px}
+.nw.wide .ni{grid-row:span 2;margin:0}
+.new-note{margin-top:22px;color:var(--faint);font-size:13.5px}
+.playing{margin-top:14px;border:1px solid rgba(30,232,255,.28);background:rgba(30,232,255,.06);color:var(--cyan);border-radius:11px;padding:9px 12px;font-size:12px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.playing span.k{color:#FF8FA3;white-space:nowrap}
+@media (max-width:980px){.new-grid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:560px){.new-grid{grid-template-columns:1fr}.nw.wide{grid-column:auto}}</style>
 </head>
 <body>
 <div class="aurora"></div>
@@ -297,6 +315,7 @@ footer p{max-width:720px}
       <a href="#product" data-i18n="nav.product">Product</a>
       <a href="#how" data-i18n="nav.how">How it works</a>
       <a href="#app" data-i18n="nav.app">The app</a>
+      <a href="#new" data-i18n="nav.new">What's new</a>
       <a href="#friends" data-i18n="nav.friends">Friends</a>
       <a href="#uses" data-i18n="nav.uses">Uses</a>
       <a href="#faq" data-i18n="nav.faq">FAQ</a>
@@ -329,7 +348,7 @@ footer p{max-width:720px}
   <div class="grid-bg"></div>
   <div class="wrap hero-grid">
     <div class="reveal">
-      <a class="pill" href="#friends" data-i18n="hero.pill"><b>NEW</b> LumenBox 1.0 · in 7 languages, and your friends play from their home with no accounts ↓</a>
+      <a class="pill" href="#new" data-i18n="hero.pill"><b>NEW</b> Templates, snapshots, backups, a web panel and invitation links ↓</a>
       <div class="eyebrow">Windows 11 · NVIDIA GPU · Moonlight</div>
       <h1 data-i18n="hero.title">One PC.<br><span class="grad-text">A Windows for every player.</span></h1>
       <p class="lead" data-i18n="hero.lead">LumenBox turns your PC into several independent computers. Each person gets their own fully isolated Windows, with the shared graphics card, their own screen, sound and controller. You connect from Moonlight, on the TV, a phone or a laptop.</p>
@@ -482,6 +501,7 @@ footer p{max-width:720px}
         <li><span class="ck">✓</span><span data-i18n="app.2"><b>CPU, GPU, RAM and disk</b> for each one, really measured. What can't be known shows as “unknown”.</span></li>
         <li><span class="ck">✓</span><span data-i18n="app.3"><b>Rescue mode</b>: mouse, keyboard and Ctrl+Alt+Del inside the user even if Moonlight won't connect.</span></li>
         <li><span class="ck">✓</span><span data-i18n="app.4"><b>One-click update</b> when you change the NVIDIA driver or a new version comes out.</span></li>
+        <li><span class="ck">✓</span><span data-i18n="app.6"><b>Who is playing</b> on each user, with what resolution and FPS, and a button to disconnect them.</span></li>
         <li><span class="ck">✓</span><span data-i18n="app.5"><b>In your language</b>: English, Español, Português, Français, Deutsch, Русский and 简体中文.</span></li>
       </ul>
     </div>
@@ -501,10 +521,34 @@ footer p{max-width:720px}
               <div class="meter"><div class="l"><span data-i18n="ui.disk">DISK C:</span><span data-i18n="ui.diskv">212 of 256 GB</span></div><div class="bar"><i style="width:83%"></i></div></div>
             </div>
           </div>
-          <div class="update"><span data-i18n="ui.drv">The PC has a different GPU driver.</span><span class="b" data-i18n="ui.update">Update</span></div>
+          <div class="playing"><span data-i18n="ui.play">▶ Playing · 2560×1440 · 120 fps · since 21:04</span><span class="k" data-i18n="ui.kick">Disconnect</span></div>
           <div class="actions"><span class="p" data-i18n="ui.start">Start</span><span class="d" data-i18n="ui.stop">Shut down</span><span data-i18n="ui.restart">Restart</span><span data-i18n="ui.pair">Pair</span></div>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- What's new -->
+<section id="new" style="padding-top:40px">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="new.eyebrow">What's new</div>
+      <h2 data-i18n="new.title">More control over <span class="grad-text">every user.</span></h2>
+      <p class="lead" data-i18n="new.lead">Copy users, keep them safe, share your games between them and look after everything from your phone. All of it from the “More” button on each card.</p>
+    </div>
+    <div class="new-grid">
+      <div class="nw wide reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg></div><h4 data-i18n="new.8.t">Web panel</h4><p data-i18n="new.8.p">See your users from the phone's browser and start, shut down or restart them, with a password. At home with the PC's address, and from outside with a temporary Cloudflare link, without opening ports.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></div><h4 data-i18n="new.1.t">Templates and copies</h4><p data-i18n="new.1.p">Save a ready user as a template and create new ones from it in minutes, or copy a user with everything inside. Each one gets its own name, network and pairing.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5M9 19V5M14 19 18 5l3 1-4 14z"/></svg></div><h4 data-i18n="new.2.t">Shared game library</h4><p data-i18n="new.2.p">A disk only for games. Install a game once and every user you choose sees it as G:, without taking the space again.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></div><h4 data-i18n="new.3.t">Snapshots</h4><p data-i18n="new.3.p">Save how a user's Windows is now and go back to it later. Up to 20 per user, each one taking only what changed.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg></div><h4 data-i18n="new.4.t">Backups</h4><p data-i18n="new.4.p">Save a user in a folder and bring it back whenever you want. The portable backup carries the whole Windows, encrypted with a password, to another PC.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></div><h4 data-i18n="new.5.t">CPU limit and priority</h4><p data-i18n="new.5.p">Cap how much CPU each user can take and choose its priority, so one of them doesn't slow down the rest.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 12h4m-2-2v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg></div><h4 data-i18n="new.6.t">Who is playing</h4><p data-i18n="new.6.p">Each card shows the app, resolution, FPS and since when. “Disconnect” ends the session in one click.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v10M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></div><h4 data-i18n="new.7.t">Start on demand</h4><p data-i18n="new.7.p">“Wake PC” in Moonlight starts a user that is off, and it can shut down by itself after some minutes without anyone playing.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg></div><h4 data-i18n="new.9.t">Usage graphs</h4><p data-i18n="new.9.p">CPU, GPU and RAM of each user over the last 6 hours, and when someone was playing.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div><h4 data-i18n="new.10.t">Game mode</h4><p data-i18n="new.10.p">While someone plays, Windows Update waits inside that user and its VM gets a bit more CPU priority on the PC.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h3v4h-3"/></svg></div><h4 data-i18n="new.11.t">Invitation link and QR</h4><p data-i18n="new.11.p">An invitation for a friend is now also a link and a QR code, besides the .zip. “Remove access” deletes the link too.</p></div>
     </div>
   </div>
 </section>
@@ -528,7 +572,7 @@ footer p{max-width:720px}
       <div class="step reveal">
         <div class="n">02</div>
         <h3 data-i18n="fr.2.t">Invite your friend</h3>
-        <p data-i18n="fr.2.p">Type their name and LumenBox leaves “Play on livingroom (Ana).zip” on your desktop, with the “LumenBox Friend” program and their invitation. Send it however you like: Discord, WhatsApp, a USB stick… It works for pairing for 7 days.</p>
+        <p data-i18n="fr.2.p">Type their name and LumenBox gives you a link and a QR code, plus “Play on livingroom (Ana).zip” on your desktop with the “LumenBox Friend” program and their invitation. Send whichever you like: Discord, WhatsApp, a USB stick… It works for pairing for 7 days.</p>
         <span class="time" data-i18n="fr.2.time">⏱ 2 clicks</span>
       </div>
       <div class="step reveal">
@@ -646,6 +690,9 @@ footer p{max-width:720px}
         <details><summary data-i18n="q6.q">What does my friend need?</summary><p data-i18n="q6.a">A PC with Windows 10 or 11 and internet. The invitation installs whatever is missing (Cloudflare WARP and Moonlight) and asks for administrator permission to do it. Since “LumenBox Friend” is not signed yet, Windows may warn the first time: “More info” → “Run anyway”.</p></details>
         <details><summary data-i18n="q7.q">Who sees my traffic when a friend plays?</summary><p data-i18n="q7.a">The game goes encrypted over Cloudflare's network between your user and your friend's PC. LumenBox uses a small broker (an open-source Cloudflare Worker, in the <code>broker</code> folder of the repository) only to add and remove addresses from your group. It doesn't see the game and stores nothing but each group's WARP addresses. If you'd rather not depend on it, you can use your own free Cloudflare Zero Trust organization.</p></details>
         <details><summary data-i18n="q8.q">How do I remove a friend's access?</summary><p data-i18n="q8.a">In “Play with friends”, click “Remove access” next to their name. Their Moonlight is unpaired and their PC leaves your group, so they stop reaching your PC within a couple of minutes. An invitation nobody has used can be deleted the same way, and it expires by itself after 7 days.</p></details>
+        <details><summary data-i18n="q10.q">Can I limit how much each user takes?</summary><p data-i18n="q10.a">CPU yes: each user can have a CPU limit and a priority, and RAM and CPUs are set when you create it. The GPU can't be limited per user: GPU-PV shares the whole graphics card without quotas, so it is split between the users that are playing.</p></details>
+        <details><summary data-i18n="q11.q">Can I turn users on and off from my phone?</summary><p data-i18n="q11.a">Yes, in two ways. The web panel shows your users in the phone's browser, with a password, to start, shut down or restart them, at home or from outside with a temporary link. And “Wake PC” in Moonlight starts a user that is off; if you want, it shuts down by itself when nobody has played for a while.</p></details>
+        <details><summary data-i18n="q12.q">How do I keep a user safe or move it to another PC?</summary><p data-i18n="q12.a">With snapshots you go back to how a user was before trying something. A backup saves it in a folder: a normal one only takes what differs from your PC's base, and a portable one carries the whole Windows, encrypted with a password, to restore it on another PC.</p></details>
         <details><summary data-i18n="q9.q">What happens if I shut down the PC with users on?</summary><p data-i18n="q9.a">The LumenBox service shuts them down cleanly before Windows finishes shutting down, and when it turns back on it starts the ones you have marked by themselves.</p></details>
       </div>
     </div>

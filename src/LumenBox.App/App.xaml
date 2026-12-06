@@ -25,6 +25,12 @@
             <GradientStop Color="{StaticResource BlendColor}" Offset="0.5"/>
             <GradientStop Color="{StaticResource VioletColor}" Offset="1"/>
         </LinearGradientBrush>
+        <!-- User cards: a faint light from the top left -->
+        <LinearGradientBrush x:Key="CardBackground" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#121729" Offset="0"/>
+            <GradientStop Color="#0D111E" Offset="0.6"/>
+            <GradientStop Color="#0C1020" Offset="1"/>
+        </LinearGradientBrush>
         <LinearGradientBrush x:Key="BrandGradientH" StartPoint="0,0.5" EndPoint="1,0.5">
             <GradientStop Color="{StaticResource CyanColor}" Offset="0"/>
             <GradientStop Color="{StaticResource VioletColor}" Offset="1"/>
@@ -101,14 +107,28 @@
                             <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="1" CornerRadius="10"/>
                             <Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="10"/>
+                            <Border x:Name="Press" Background="White" Opacity="0" CornerRadius="10"/>
                             <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Hover" Property="Opacity" Value="0.07"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Hover" Property="Opacity" Value="0.14"/>
+                                <Setter TargetName="Press" Property="Opacity" Value="0.07"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Cyan}"/>
@@ -148,6 +168,16 @@
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
             <Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="Padding" Value="10,6"/>
+        </Style>
+        <!-- Small pill button next to a meter (Free, Enlarge, RAM/CPU) -->
+        <Style x:Key="MiniButton" TargetType="Button" BasedOn="{StaticResource BaseButton}">
+            <Setter Property="Background" Value="#0DFFFFFF"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
             <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
