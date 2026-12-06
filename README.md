@@ -11,7 +11,7 @@
   <a href="https://github.com/Mau8283/LumenBox/releases"><img src="https://img.shields.io/github/downloads/Mau8283/LumenBox/total?style=flat-square&color=1EE8FF" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Windows%2011-Pro%20%C2%B7%20Enterprise%20%C2%B7%20Education-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11">
   <img src="https://img.shields.io/badge/GPU-NVIDIA-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="NVIDIA">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Mau8283/LumenBox?style=flat-square&color=555" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
