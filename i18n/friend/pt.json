@@ -58,5 +58,8 @@
   "This PC is the one running LumenBox: the invitation is for your friend’s PC.": "Este PC é o que tem o LumenBox: o convite é para o PC do seu amigo.",
   "To play on “{0}” from here, open Moonlight and add the address shown on its card in the LumenBox app. Nothing was changed on this PC.": "Para jogar em “{0}” daqui, abra o Moonlight e adicione o endereço que aparece no cartão dele no app LumenBox. Nada foi alterado neste PC.",
   "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "O Cloudflare WARP está desligado neste PC (o serviço dele está desativado), então não posso usá-lo. Ative o serviço “Cloudflare WARP” e clique em “Tentar de novo”.",
-  "This installer deletes itself when you close this window: from now on, use that shortcut.": "Este instalador se apaga ao fechar esta janela: de agora em diante, use esse atalho."
+  "This installer deletes itself when you close this window: from now on, use that shortcut.": "Este instalador se apaga ao fechar esta janela: de agora em diante, use esse atalho.",
+  "The Moonlight download is not the expected one (its fingerprint doesn’t match): I won’t install it. Click “Retry”; if it happens again, tell the person who invited you.": "O download do Moonlight não é o esperado (a impressão digital não confere): não vou instalá-lo. Clique em “Tentar de novo”; se acontecer de novo, avise quem convidou você.",
+  "The Moonlight download is damaged. Click “Retry”.": "O download do Moonlight está danificado. Clique em “Tentar de novo”.",
+  "Close Moonlight and click “Retry”: it has to be updated.": "Feche o Moonlight e clique em “Tentar de novo”: ele precisa ser atualizado."
 }

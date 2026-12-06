@@ -91,6 +91,7 @@ The third-party drivers and programs installed inside each user (`payload\`) are
 
 - [Moonlight-Web](https://github.com/linckosz/moonlight-web) by linckosz: the web panel that lets friends play from a browser (phones, tablets, TVs) without installing Moonlight. LumenBox adds each user to it with one click.
 - [Sunshine](https://github.com/LizardByte/Sunshine), the streaming host inside each user, and [Moonlight](https://moonlight-stream.org), the client.
+- The friend program installs [a build of Moonlight](https://github.com/Mau8283/moonlight-qt) that includes linckosz's [video super resolution](https://github.com/moonlight-stream/moonlight-qt/pull/1557): a lower-resolution stream looks sharper on the friend's screen, which helps on slow connections. It is pinned by SHA-256 in `src\LumenBox.Invite\Invite.cs` (`MoonlightZipUrl`, `MoonlightZipSha256`).
 - The rest of the third-party components are listed in [installer/THIRD-PARTY.txt](installer/THIRD-PARTY.txt).
 
 ## Support

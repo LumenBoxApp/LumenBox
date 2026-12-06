@@ -7,7 +7,7 @@
 // When opened, on the friend's PC:
 //   1. installs Cloudflare WARP (from the official site, signed by Cloudflare) and joins it to the owner's organization,
 //   2. checks that it reaches the LumenBox user through WARP,
-//   3. installs Moonlight if missing (from its official GitHub),
+//   3. installs LumenBox's Moonlight build (with video super resolution) in %ProgramFiles%\Moonlight LumenBox, checking its SHA-256,
 //   4. pairs Moonlight with the invitation PIN (the LumenBox service enters the same PIN in Sunshine),
 //   5. copies itself to %LOCALAPPDATA%\LumenBox (with the invitation in invitations\) and leaves a "Play on ..." shortcut
 //      on the desktop (with Moonlight's icon) that opens it with --play "<invitation>",
@@ -982,33 +982,74 @@ namespace LumenBoxInvite
             throw new Exception(L.T("I can’t reach “{0}”. It may be off: ask {1} to turn it on and click “Retry”.", _inv.Machine, _inv.Owner));
         }
 
-        // 3) Moonlight: the installed one or, if there is none, the latest from its official GitHub.
+        // 3) Moonlight: LumenBox's build (Moonlight with video super resolution, github.com/Mau8283/moonlight-qt), always the
+        // exact version below. It is unsigned, so instead of a signature the .zip must have this SHA-256: a different file is
+        // never installed. To update it, publish a new release on the fork and change these three values.
+        const string MoonlightBuild = "4b80e6";
+        const string MoonlightZipUrl = "https://github.com/Mau8283/moonlight-qt/releases/download/lumenbox-4b80e6/Moonlight-LumenBox-x64-4b80e6.zip";
+        const string MoonlightZipSha256 = "75ce99d47cbc8c3b9db0627ad8eb387e372a5a7cb47b7228c1240daaa4c411e2";
+
+        /// <summary>Where LumenBox's Moonlight lives (in Program Files: only an administrator can change it).</summary>
+        static string MoonlightDir()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Moonlight LumenBox");
+        }
+
         string EnsureMoonlight()
         {
-            string exe = FindMoonlight();
-            if (exe != null) { Log("Moonlight was already installed."); return exe; }
-            string setup = Beside("MoonlightSetup-*.exe");
-            bool downloaded = setup == null;
+            string dir = MoonlightDir(), exe = Path.Combine(dir, "Moonlight.exe"), stamp = Path.Combine(dir, "lumenbox-build.txt");
+            if (File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp).Trim() == MoonlightZipSha256)
+            {
+                Log("Moonlight (LumenBox build " + MoonlightBuild + ") was already installed.");
+                return exe;
+            }
+            string zip = Beside("Moonlight-LumenBox-x64-*.zip");   // for PCs without fast internet, or tests
+            bool downloaded = zip == null;
             if (downloaded)
             {
-                Log("Looking for the latest Moonlight version on GitHub...");
-                string api = DownloadString("https://api.github.com/repos/moonlight-stream/moonlight-qt/releases/latest");
-                var m = Regex.Match(api, "\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/moonlight-stream/moonlight-qt/releases/download/[^\"]+/MoonlightSetup-[0-9.]+\\.exe)\"");
-                if (!m.Success) throw new Exception(L.T("I can’t find the Moonlight installer. Install it yourself from moonlight-stream.org and click “Retry”."));
-                setup = Path.Combine(Path.GetTempPath(), "LumenBox-" + Path.GetFileName(m.Groups[1].Value));
-                Log("Downloading " + Path.GetFileName(setup).Substring(9) + "...");
-                Download(m.Groups[1].Value, setup);
+                zip = Path.Combine(Path.GetTempPath(), "LumenBox-" + Path.GetFileName(MoonlightZipUrl));
+                Log("Downloading Moonlight (LumenBox build " + MoonlightBuild + ")...");
+                Download(MoonlightZipUrl, zip);
             }
-            else Log("Using the Moonlight installer next to the invitation: " + Path.GetFileName(setup));
-            string signer = VerifySignature(setup);
-            if (signer == null) throw new Exception(L.T("The Moonlight installer has no valid digital signature: I won’t install it. Install it yourself from moonlight-stream.org and click “Retry”."));
-            Log("Valid signature: " + signer);
-            Log("Installing Moonlight...");
-            int code = RunWait(setup, "/quiet /norestart", 600);
-            if (downloaded) try { File.Delete(setup); } catch { }
-            exe = FindMoonlight();
-            if (exe == null) throw new Exception(L.T("Moonlight could not be installed (code {0}). Install it yourself from moonlight-stream.org and click “Retry”.", code));
+            else Log("Using the Moonlight next to the invitation: " + Path.GetFileName(zip));
+            try
+            {
+                if (Sha256(zip) != MoonlightZipSha256)
+                    throw new Exception(L.T("The Moonlight download is not the expected one (its fingerprint doesn’t match): I won’t install it. Click “Retry”; if it happens again, tell the person who invited you."));
+                Log("Fingerprint OK (SHA-256).");
+                InstallMoonlightZip(zip, dir);
+                File.WriteAllText(stamp, MoonlightZipSha256);
+                Log("Moonlight installed in " + dir + ".");
+            }
+            finally { if (downloaded) try { File.Delete(zip); } catch { } }
             return exe;
+        }
+
+        static string Sha256(string file)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var s = File.OpenRead(file))
+                return BitConverter.ToString(sha.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+        }
+
+        /// <summary>Unpacks the Moonlight .zip into a new folder next to the final one and then swaps them, so a failure halfway leaves the old one working.</summary>
+        static void InstallMoonlightZip(string zip, string dir)
+        {
+            string fresh = dir + ".new", old = dir + ".old-" + DateTime.UtcNow.Ticks;
+            // Earlier leftovers: a Moonlight that was open during an update keeps its old folder locked until it closes.
+            foreach (string d in Directory.GetDirectories(Path.GetDirectoryName(dir), Path.GetFileName(dir) + ".old*"))
+                try { Directory.Delete(d, true); } catch { }
+            if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+            System.IO.Compression.ZipFile.ExtractToDirectory(zip, fresh);   // it refuses entries that would land outside the folder
+            if (!File.Exists(Path.Combine(fresh, "Moonlight.exe"))) throw new Exception(L.T("The Moonlight download is damaged. Click “Retry”."));
+            if (Directory.Exists(dir))
+            {
+                // An open Moonlight doesn't prevent renaming its folder: it keeps running from the old one until it closes.
+                try { Directory.Move(dir, old); }
+                catch (IOException) { throw new Exception(L.T("Close Moonlight and click “Retry”: it has to be updated.")); }
+            }
+            Directory.Move(fresh, dir);
+            try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }
         }
 
         /// <summary>
@@ -1035,6 +1076,8 @@ namespace LumenBoxInvite
 
         static string FindMoonlight()
         {
+            string own = Path.Combine(MoonlightDir(), "Moonlight.exe");
+            if (File.Exists(own)) return own;   // LumenBox's build first; the official one if this setup never ran (old shortcuts)
             foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
             {
                 if (string.IsNullOrEmpty(root)) continue;

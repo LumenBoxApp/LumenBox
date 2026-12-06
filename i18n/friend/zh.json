@@ -58,5 +58,8 @@
   "This PC is the one running LumenBox: the invitation is for your friend’s PC.": "这台电脑就是运行 LumenBox 的电脑：邀请是给你朋友的电脑用的。",
   "To play on “{0}” from here, open Moonlight and add the address shown on its card in the LumenBox app. Nothing was changed on this PC.": "要在这里玩“{0}”，请打开 Moonlight 并添加 LumenBox 应用中它的卡片上显示的地址。这台电脑上没有做任何更改。",
   "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "这台电脑上的 Cloudflare WARP 已关闭（它的服务被禁用），所以无法使用。请启用“Cloudflare WARP”服务，然后点击“重试”。",
-  "This installer deletes itself when you close this window: from now on, use that shortcut.": "关闭此窗口后，这个安装程序会自行删除：以后请使用那个快捷方式。"
+  "This installer deletes itself when you close this window: from now on, use that shortcut.": "关闭此窗口后，这个安装程序会自行删除：以后请使用那个快捷方式。",
+  "The Moonlight download is not the expected one (its fingerprint doesn’t match): I won’t install it. Click “Retry”; if it happens again, tell the person who invited you.": "下载的 Moonlight 不是预期的版本（指纹不匹配），我不会安装它。请点击“重试”；如果再次出现，请告诉邀请你的人。",
+  "The Moonlight download is damaged. Click “Retry”.": "下载的 Moonlight 已损坏。请点击“重试”。",
+  "Close Moonlight and click “Retry”: it has to be updated.": "请关闭 Moonlight 并点击“重试”：它需要更新。"
 }

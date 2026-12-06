@@ -38,6 +38,7 @@ First release. Installer: `LumenBox-Setup-1.0.0.exe`.
 
 - **No Cloudflare account for anyone.** Cloudflare WARP runs inside the user (never on the PC), and a broker (`broker\worker.js`, a Cloudflare Worker) gives each PC its own isolated group: only that PC's users and their paired friends see each other.
 - **Invitations are a .zip** with “LumenBox Friend.exe” (always the same program, so it can be signed) and the invitation in a `.lumenbox` file. On the friend's PC it installs WARP and Moonlight, joins the group and pairs by itself, and leaves a “Play on <user>” shortcut.
+- **Moonlight tuned for playing over the internet:** the friend program installs a Moonlight build with video super resolution (checked by its SHA-256) and sets 10 Mbps, V-Sync off and system shortcuts captured in full screen. When it finishes, it deletes the downloaded installer and leaves only the shortcut, with Moonlight's icon. On the PC running LumenBox it doesn't touch WARP.
 - **Invitation links:** an invitation can also be a link and a QR code that downloads the same .zip from the broker (when the broker offers links; if not, you send the .zip).
 - **“Remove access”** unpairs the friend's Moonlight, takes their PC out of the group and deletes the link.
 - The friend program uses the language of their Windows.

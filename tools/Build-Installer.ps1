@@ -66,7 +66,7 @@ Push-Location ([IO.Path]::GetTempPath())   # csc looks for references in the cur
 try {
     & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$(Join-Path $app 'LumenBoxInvite.exe')" `
         "/win32icon:$(Join-Path $repo 'assets\LumenBox.ico')" "/win32manifest:$(Join-Path $inv 'invite.manifest')" `
-        /r:System.ServiceProcess.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll @friendRes (Join-Path $inv 'Invite.cs') $verInfo
+        /r:System.ServiceProcess.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll @friendRes (Join-Path $inv 'Invite.cs') $verInfo
     if ($LASTEXITCODE) { throw 'Compiling the invitation program failed (LumenBoxInvite.exe).' }
 } finally { Pop-Location; Remove-Item $verInfo -ErrorAction SilentlyContinue }
 
