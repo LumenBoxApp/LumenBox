@@ -1,0 +1,118 @@
+<Window x:Class="LumenBox.App.FriendsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:LumenBox.App"
+        Title="{l:T 'Play with friends'}" Width="540" SizeToContent="Height" ResizeMode="NoResize"
+        Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <StackPanel Margin="26,22,26,22">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+            <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
+                <TextBlock Text="&#xE716;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{l:T 'Play with friends'}" FontSize="18" FontWeight="SemiBold"/>
+                <TextBlock x:Name="TitleText" FontSize="12" Foreground="{StaticResource Muted}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 1. Access from outside (WARP inside the user) -->
+        <TextBlock Style="{StaticResource Label}" Text="{l:T '1 · ACCESS FROM OUTSIDE HOME'}"/>
+        <Border CornerRadius="12" Padding="14,12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,18">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Button x:Name="RemoteOnButton" Style="{StaticResource PrimaryButton}" Content="{l:T 'Turn on'}" Margin="0" Padding="16,8" Click="RemoteOn_Click"/>
+                    <Button x:Name="RemoteOffButton" Style="{StaticResource GhostButton}" Content="{l:T 'Remove'}" Margin="0" Padding="10,6" Click="RemoteOff_Click"
+                            ToolTip="{l:T 'Uninstalls Cloudflare WARP from this user: nobody will be able to get in from outside. It also deletes its invitations.'}"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock x:Name="RemoteTitle" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="RemoteText" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Set up Cloudflare (only if missing) -->
+        <Border x:Name="ConfigBox" CornerRadius="12" Padding="14,12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                Margin="0,-8,0,18" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10">
+                    <Run Text="{l:T 'In the Cloudflare Zero Trust dashboard (free): create a'}"/> <Run Foreground="{StaticResource Cyan}">service token</Run> <Run Text="{l:T 'in Access → Service credentials, allow it in Settings → WARP Client → Device enrollment permissions (“Service Auth” rule) and copy its details here.'}"/>
+                    <Hyperlink Foreground="{StaticResource Cyan}" Click="CfHelp_Click"><Run Text="{l:T 'See the Cloudflare guide'}"/></Hyperlink>
+                </TextBlock>
+                <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="{l:T 'Organization (the name before .cloudflareaccess.com)'}" Margin="0,0,0,4"/>
+                <TextBox x:Name="OrgBox" Style="{StaticResource Field}" MaxLength="63"/>
+                <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="{l:T 'Client ID (ends in .access)'}" Margin="0,0,0,4"/>
+                <TextBox x:Name="ClientIdBox" Style="{StaticResource Field}" MaxLength="60" FontFamily="{StaticResource MonoFont}"/>
+                <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="Client Secret" Margin="0,0,0,4"/>
+                <PasswordBox x:Name="SecretBox" MaxLength="200" Height="34" Padding="8,6" Margin="0,0,0,12"
+                             Background="{StaticResource PanelHi}" Foreground="{StaticResource Text}" BorderBrush="{StaticResource Line}" CaretBrush="White"/>
+                <Button Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Content="{l:T 'Save'}" Padding="16,8" Margin="0" Click="SaveWarp_Click"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 2. Invitar -->
+        <StackPanel x:Name="InviteBox">
+            <TextBlock Style="{StaticResource Label}" Text="{l:T '2 · INVITE A FRIEND'}"/>
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="{l:T 'Your friend’s name'}" Margin="0,0,0,4"/>
+                    <TextBox x:Name="FriendBox" Style="{StaticResource Field}" MaxLength="24" TextChanged="Fields_Changed"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="{l:T 'Your name (they will see it)'}" Margin="0,0,0,4"/>
+                    <TextBox x:Name="OwnerBox" Style="{StaticResource Field}" MaxLength="24" TextChanged="Fields_Changed"/>
+                </StackPanel>
+            </Grid>
+            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12">
+                <Run Text="{l:T 'A'}"/> <Run Foreground="{StaticResource Cyan}">.zip</Run> <Run Text="{l:T 'is saved on your desktop for you to send (WhatsApp, Discord…), with the “LumenBox Friend” program and the invitation. When they extract it and open the program, it installs Cloudflare WARP and Moonlight and pairs by itself. It works for pairing for 7 days; a new invitation cancels the previous one if it was not used.'}"/>
+            </TextBlock>
+            <Button x:Name="InviteButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Padding="16,8" Margin="0,0,0,18" Click="Invite_Click" IsEnabled="False">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8FA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="White" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                    <TextBlock Text="{l:T 'Create invitation'}" Foreground="White"/>
+                </StackPanel>
+            </Button>
+        </StackPanel>
+
+        <!-- 3. Friends -->
+        <TextBlock Style="{StaticResource Label}" Text="{l:T '3 · FRIENDS'}"/>
+        <TextBlock x:Name="NoFriendsText" FontSize="12" Foreground="{StaticResource Faint}" Text="{l:T 'You haven’t invited anyone yet.'}" Margin="0,0,0,14"/>
+        <ItemsControl x:Name="FriendsList" Margin="0,0,0,10">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border CornerRadius="10" Padding="12,9" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,6">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Padding="10,5" Margin="8,0,-4,0" VerticalAlignment="Center"
+                                    Content="{Binding ActionText}" Tag="{Binding}" Click="Revoke_Click" IsEnabled="{Binding CanAct}"/>
+                            <Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="9" Background="{StaticResource BrandGradient}" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Initial}" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Friend}" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding StateText}" Foreground="{Binding StateBrush}" FontSize="11.5" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <Border x:Name="StatusBorder" CornerRadius="10" Padding="12,9" BorderThickness="1" Visibility="Collapsed" Margin="0,0,0,14">
+            <TextBlock x:Name="StatusText" FontSize="12.5" TextWrapping="Wrap"/>
+        </Border>
+
+        <TextBlock x:Name="FootText" FontSize="11" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Style="{StaticResource BaseButton}" Content="{l:T 'Close'}" IsCancel="True" Margin="0" Click="Close_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

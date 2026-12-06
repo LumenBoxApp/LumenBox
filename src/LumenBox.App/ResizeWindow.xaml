@@ -1,0 +1,53 @@
+<Window x:Class="LumenBox.App.ResizeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:LumenBox.App"
+        xmlns:local="clr-namespace:LumenBox.App"
+        Title="{l:T 'Enlarge disk'}" Width="500" SizeToContent="Height" ResizeMode="NoResize"
+        Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <Style x:Key="StepBtn" TargetType="Button" BasedOn="{StaticResource BaseButton}">
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="Margin" Value="0"/>
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="26,22,26,22">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+            <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
+                <TextBlock Text="&#xEDA2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" Text="{l:T 'Enlarge disk'}" FontSize="18" FontWeight="SemiBold"/>
+                <TextBlock x:Name="CurrentText" FontSize="12" Foreground="{StaticResource Muted}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock Style="{StaticResource Label}" Text="{l:T 'NEW SIZE OF C:'}"/>
+        <local:DiskSizePicker x:Name="Picker" Margin="0,8,0,0"/>
+        <TextBlock x:Name="Hint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,6,0,16"/>
+
+        <Border x:Name="RunningBox" CornerRadius="12" Padding="14,11" Background="#14FFB547" BorderBrush="#40FFB547" BorderThickness="1" Margin="0,0,0,16">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="#FFB547"
+                           VerticalAlignment="Top" Margin="0,1,10,0"/>
+                <TextBlock FontSize="12" Foreground="#FFB547" TextWrapping="Wrap"
+                           Text="{l:T 'It is on: it shuts down cleanly, the disk is enlarged and it starts again (about 3 minutes). If someone is playing, their session will be cut off.'}"/>
+            </DockPanel>
+        </Border>
+
+        <Border x:Name="StatusBorder" CornerRadius="10" Padding="12,9" BorderThickness="1" Visibility="Collapsed" Margin="0,0,0,16"
+                Background="#14FF5C7A" BorderBrush="#40FF5C7A">
+            <TextBlock x:Name="StatusText" FontSize="12.5" TextWrapping="Wrap" Foreground="#FF5C7A"/>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="OkButton" Style="{StaticResource PrimaryButton}" Content="{l:T 'Enlarge'}" IsDefault="True" Click="Ok_Click"/>
+            <Button x:Name="CloseButton" Style="{StaticResource BaseButton}" Content="{l:T 'Cancel'}" IsCancel="True" Margin="0"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

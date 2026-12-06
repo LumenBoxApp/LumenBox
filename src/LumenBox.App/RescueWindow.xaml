@@ -1,0 +1,134 @@
+<Window x:Class="LumenBox.App.RescueWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:LumenBox.App"
+        Title="{l:T 'Rescue'}" Width="1320" Height="800" MinWidth="820" MinHeight="480"
+        Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner"
+        Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Grid Margin="20,16,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="300"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Cabecera -->
+        <DockPanel Grid.ColumnSpan="2" Margin="0,0,0,12">
+            <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
+                <TextBlock Text="&#xE90F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" FontSize="17" FontWeight="SemiBold"/>
+                <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                           Text="{l:T 'Its screen, without Sunshine. Click the picture to control it with mouse and keyboard (a few frames per second: it is for fixing, not for playing).'}"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Special keys bar -->
+        <WrapPanel Grid.Row="1" Margin="0,0,0,10">
+            <Button Style="{StaticResource GhostButton}" Click="Sas_Click" AutomationProperties.Name="{l:T 'Ctrl+Alt+Del'}"
+                    ToolTip="{l:T 'A real Ctrl+Alt+Del (Windows security screen)'}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{StaticResource Cyan}"/>
+                    <TextBlock Text="{l:T 'Ctrl+Alt+Del'}"/>
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource GhostButton}" Click="Win_Click" Content="{l:T 'Windows key'}" ToolTip="{l:T 'Opens its Start menu'}"/>
+            <Button Style="{StaticResource GhostButton}" Click="AltTab_Click" Content="Alt+Tab" ToolTip="{l:T 'Switches window'}"/>
+            <Button Style="{StaticResource GhostButton}" Click="TaskMgr_Click" Content="{l:T 'Ctrl+Shift+Esc'}" ToolTip="{l:T 'Opens its Task Manager'}"/>
+            <Button Style="{StaticResource GhostButton}" Click="Esc_Click" Content="Esc"/>
+            <Button Style="{StaticResource GhostButton}" Click="Paste_Click" AutomationProperties.Name="{l:T 'Type the clipboard'}"
+                    ToolTip="{l:T 'Types inside what you have copied on the PC (text only)'}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE77F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{StaticResource Violet}"/>
+                    <TextBlock Text="{l:T 'Type what is copied'}"/>
+                </StackPanel>
+            </Button>
+        </WrapPanel>
+
+        <!-- Pantalla -->
+        <Border Grid.Row="2" CornerRadius="12" Background="#05070E" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="6" x:Name="ScreenBorder">
+            <Grid>
+                <Image x:Name="Screen" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="True"
+                       RenderOptions.BitmapScalingMode="HighQuality" Cursor="Arrow" FocusVisualStyle="{x:Null}"
+                       MouseMove="Screen_MouseMove" MouseDown="Screen_MouseDown" MouseUp="Screen_MouseUp" MouseWheel="Screen_MouseWheel"
+                       PreviewKeyDown="Screen_KeyDown" PreviewKeyUp="Screen_KeyUp" LostKeyboardFocus="Screen_LostFocus"
+                       GotKeyboardFocus="Screen_GotFocus" AutomationProperties.Name="{l:T 'User’s screen'}"/>
+                <TextBlock x:Name="CenterText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" Foreground="{StaticResource Muted}"
+                           TextWrapping="Wrap" TextAlignment="Center" MaxWidth="520" Text="{l:T 'Connecting…'}" IsHitTestVisible="False"/>
+            </Grid>
+        </Border>
+
+        <!-- Actions panel -->
+        <Border Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Margin="14,0,0,0" CornerRadius="12" Background="{StaticResource Panel}"
+                BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="14,12">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Style="{StaticResource Label}" Text="{l:T 'FIXES (THROUGH WINRM)'}" Margin="0,0,0,8"/>
+                    <Button x:Name="SunshineBtn" Style="{StaticResource BaseButton}" Margin="0,0,0,6" Padding="8,7" HorizontalContentAlignment="Left" Click="Sunshine_Click"
+                            ToolTip="{l:T 'If Moonlight doesn’t connect or shows black: restarts the Sunshine service'}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,8,0" Foreground="{StaticResource Cyan}"/>
+                            <TextBlock Text="{l:T 'Restart Sunshine'}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="LogoffBtn" Style="{StaticResource BaseButton}" Margin="0,0,0,6" Padding="8,7" HorizontalContentAlignment="Left" Click="Logoff_Click"
+                            ToolTip="{l:T 'Signs out of Windows (unsaved work is lost). Automatic sign-in logs back in.'}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xF3B1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,8,0" Foreground="{StaticResource Violet}"/>
+                            <TextBlock Text="{l:T 'Sign it out'}"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="RebootBtn" Style="{StaticResource BaseButton}" Margin="0,0,0,6" Padding="8,7" HorizontalContentAlignment="Left" Click="Reboot_Click"
+                            ToolTip="{l:T 'Restarts its Windows cleanly (the VM stays on)'}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE777;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,8,0" Foreground="{StaticResource Violet}"/>
+                            <TextBlock Text="{l:T 'Restart its Windows'}"/>
+                        </StackPanel>
+                    </Button>
+                    <DockPanel Margin="0,14,0,8">
+                        <Button DockPanel.Dock="Right" x:Name="ProcsBtn" Style="{StaticResource GhostButton}" Margin="0,-5,-8,-5" Padding="8,4" Click="Processes_Click"
+                                ToolTip="{l:T 'See what is using the most (takes a few seconds)'}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="0,1,6,0" Foreground="{StaticResource Cyan}"/>
+                                <TextBlock Text="{l:T 'View'}" FontSize="11.5"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Style="{StaticResource Label}" Text="{l:T 'PROCESSES USING THE MOST'}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" x:Name="ActionText" FontSize="11.5" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{StaticResource Muted}"/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="ProcList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Margin="6,-2,-6,-2" Padding="6,2" Tag="{Binding}" Click="Kill_Click"
+                                            ToolTip="{l:T 'Close this process (without saving)'}">
+                                        <TextBlock Text="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="#FF8FA3"/>
+                                    </Button>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                                               FontFamily="{StaticResource MonoFont}"/>
+                                    <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Pie -->
+        <DockPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="2,10,0,0">
+            <TextBlock x:Name="FpsText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{StaticResource Faint}"/>
+            <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{StaticResource Faint}" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+    </Grid>
+</Window>

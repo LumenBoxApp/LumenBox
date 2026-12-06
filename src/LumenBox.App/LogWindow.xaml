@@ -1,0 +1,102 @@
+<Window x:Class="LumenBox.App.LogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:LumenBox.App"
+        Title="Log" Width="980" Height="640" MinWidth="520" MinHeight="320"
+        Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner"
+        Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Grid Margin="22,18,22,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Cabecera -->
+        <DockPanel Margin="0,0,0,14">
+            <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
+                <TextBlock Text="&#xE9F9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText" FontSize="17" FontWeight="SemiBold"/>
+                <TextBlock x:Name="PathText" FontSize="11" Foreground="{StaticResource Faint}" FontFamily="{StaticResource MonoFont}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Barra: buscar + botones -->
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource GhostButton}" Click="Copy_Click" AutomationProperties.Name="{l:T 'Copy all'}" ToolTip="{l:T 'Copy the whole log (or just the filtered part)'}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{StaticResource Cyan}"/>
+                        <TextBlock Text="{l:T 'Copy'}" Foreground="{StaticResource Text}"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource GhostButton}" Click="Folder_Click" AutomationProperties.Name="{l:T 'Open folder'}" ToolTip="{l:T 'Open this user’s log folder'}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{StaticResource Violet}"/>
+                        <TextBlock Text="{l:T 'Folder'}" Foreground="{StaticResource Text}"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource GhostButton}" Click="Reload_Click" AutomationProperties.Name="{l:T 'Reload'}" Margin="0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{StaticResource Cyan}"/>
+                        <TextBlock Text="{l:T 'Reload'}" Foreground="{StaticResource Text}"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <Grid Width="300" HorizontalAlignment="Left">
+                <TextBox x:Name="SearchBox" Style="{StaticResource Field}" Margin="0" Padding="34,7,10,7" FontSize="13"
+                         TextChanged="SearchBox_TextChanged" AutomationProperties.Name="{l:T 'Search'}"/>
+                <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Faint}"
+                           VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
+                <TextBlock x:Name="SearchHint" Text="{l:T 'Search the log'}" FontSize="13" Foreground="{StaticResource Faint}"
+                           VerticalAlignment="Center" Margin="35,0,0,0" IsHitTestVisible="False"/>
+            </Grid>
+        </DockPanel>
+
+        <!-- Lines -->
+        <Border Grid.Row="2" CornerRadius="12" Background="#0A0D18" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="4">
+            <ListBox x:Name="Lines" Background="Transparent" BorderThickness="0" SelectionMode="Extended"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto" KeyDown="Lines_KeyDown">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="10,1"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
+                                        <ContentPresenter/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#0FFFFFFF"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#339B4DFF"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Text}" Foreground="{Binding Brush}" FontFamily="{StaticResource MonoFont}" FontSize="12.5"/>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+
+        <!-- Pie -->
+        <DockPanel Grid.Row="3" Margin="2,10,0,0">
+            <TextBlock x:Name="LiveText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{StaticResource Faint}"/>
+            <TextBlock x:Name="CountText" FontSize="11.5" Foreground="{StaticResource Faint}"/>
+        </DockPanel>
+    </Grid>
+</Window>

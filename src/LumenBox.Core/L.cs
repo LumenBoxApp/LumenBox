@@ -1,0 +1,110 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace LumenBox.Core;
+
+/// <summary>
+/// Translations. The source text is English and is also the key: <c>L.T("Start")</c>.
+/// Each language is a JSON file in i18n\ (embedded): { "English text": "translation" }. Missing entries fall back to English.
+/// Messages that come from the service or the module (always English) go through <see cref="Translate"/>, which also
+/// matches keys with placeholders ({0}, {1}...) and fills them with the values found in the message.
+/// </summary>
+public static class L
+{
+    /// <summary>Languages offered, in the order shown. English is the default.</summary>
+    public static readonly IReadOnlyList<(string Code, string Name)> Languages =
+    [
+        ("en", "English"), ("es", "Español"), ("pt", "Português"), ("fr", "Français"),
+        ("de", "Deutsch"), ("ru", "Русский"), ("zh", "简体中文"),
+    ];
+
+    private static Dictionary<string, string> _map = new(StringComparer.Ordinal);
+    private static List<(Regex Re, string Value)> _patterns = [];
+
+    public static string Current { get; private set; } = "en";
+    public static CultureInfo Culture { get; private set; } = CultureInfo.GetCultureInfo("en-US");
+
+    /// <summary>Normalizes a code ("es-ES" → "es"); unknown → "en".</summary>
+    public static string Normalize(string? code)
+    {
+        var c = (code ?? "").Trim().ToLowerInvariant();
+        if (c.Length > 2) c = c[..2];
+        return Languages.Any(l => l.Code == c) ? c : "en";
+    }
+
+    public static void Set(string? code)
+    {
+        Current = Normalize(code);
+        Culture = Current switch
+        {
+            "es" => CultureInfo.GetCultureInfo("es-ES"),
+            "pt" => CultureInfo.GetCultureInfo("pt-BR"),
+            "fr" => CultureInfo.GetCultureInfo("fr-FR"),
+            "de" => CultureInfo.GetCultureInfo("de-DE"),
+            "ru" => CultureInfo.GetCultureInfo("ru-RU"),
+            "zh" => CultureInfo.GetCultureInfo("zh-CN"),
+            _ => CultureInfo.GetCultureInfo("en-US"),
+        };
+        _map = Current == "en" ? new(StringComparer.Ordinal) : Load(Current);
+        var patterns = new List<(Regex, string)>();
+        foreach (var (k, v) in _map)
+        {
+            if (!k.Contains('{')) continue;
+            var rx = "^" + Regex.Replace(Regex.Escape(k), @"\\\{(\d+)(?::[^}]*)?}", m => $"(?<p{m.Groups[1].Value}>.+?)") + "$";
+            try { patterns.Add((new Regex(rx, RegexOptions.Singleline | RegexOptions.CultureInvariant), v)); } catch (ArgumentException) { }
+        }
+        // Longer keys first: the most specific pattern wins.
+        _patterns = patterns.OrderByDescending(p => p.Item1.ToString().Length).ToList();
+    }
+
+    /// <summary>The JSON catalog of a language (embedded resource LumenBox.Core.i18n.&lt;code&gt;.json).</summary>
+    public static Dictionary<string, string> Load(string code)
+    {
+        try
+        {
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"LumenBox.Core.i18n.{code}.json");
+            if (s is null) return new(StringComparer.Ordinal);
+            var d = JsonSerializer.Deserialize<Dictionary<string, string>>(s) ?? [];
+            return new Dictionary<string, string>(d.Where(kv => !string.IsNullOrEmpty(kv.Value)), StringComparer.Ordinal);
+        }
+        catch { return new(StringComparer.Ordinal); }
+    }
+
+    /// <summary>Translates a fixed text.</summary>
+    public static string T(string en) => _map.TryGetValue(en, out var t) ? t : en;
+
+    /// <summary>Translates a text with placeholders and fills them in.</summary>
+    public static string T(string en, params object?[] args)
+    {
+        var f = T(en);
+        try { return string.Format(Culture, f, args); }
+        catch (FormatException) { return string.Format(Culture, en, args); }
+    }
+
+    /// <summary>
+    /// Translates a message that arrived already written (from the service or the module): exact match, then keys with
+    /// placeholders, then line by line. Whatever has no translation stays as it is (English).
+    /// </summary>
+    public static string Translate(string? message)
+    {
+        if (string.IsNullOrEmpty(message) || Current == "en") return message ?? "";
+        if (_map.TryGetValue(message, out var t)) return t;
+        var trimmed = message.Trim();
+        if (trimmed != message && _map.TryGetValue(trimmed, out t)) return t;
+        foreach (var (re, v) in _patterns)
+        {
+            var m = re.Match(message);
+            if (!m.Success) continue;
+            return Regex.Replace(v, @"\{(\d+)(?::[^}]*)?}", p =>
+            {
+                var g = m.Groups["p" + p.Groups[1].Value];
+                return g.Success ? Translate(g.Value) : p.Value;
+            });
+        }
+        if (message.Contains('\n'))
+            return string.Join('\n', message.Split('\n').Select(line => line.Length == 0 ? line : Translate(line)));
+        return message;
+    }
+}

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <!-- Only for the tray icon (NotifyIcon). Without its global usings: they would clash with the WPF types. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>LumenBox.App</RootNamespace>
+    <AssemblyName>LumenBox</AssemblyName>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- Exe icon (File Explorer, taskbar). Generated from assets\logo.png with tools\Make-Icon.ps1. -->
+    <ApplicationIcon>..\..\assets\LumenBox.ico</ApplicationIcon>
+    <!-- Self-contained: only the .NET and desktop runtime packs (not the ASP.NET one). -->
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.WindowsDesktop.App.Runtime.win-x64" Version="[$(BundledNETCoreAppPackageVersion)]" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+    <ProjectReference Include="..\LumenBox.Core\LumenBox.Core.csproj" />
+    <Resource Include="..\..\assets\logo.png" Link="Assets\logo.png" />
+    <Resource Include="..\..\assets\LumenBox.ico" Link="Assets\LumenBox.ico" />
+  </ItemGroup>
+</Project>

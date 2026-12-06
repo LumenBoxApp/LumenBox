@@ -1,0 +1,99 @@
+<Window x:Class="LumenBox.App.ShareWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:LumenBox.App"
+        Title="{l:T 'Share over the internet'}" Width="540" SizeToContent="Height" ResizeMode="NoResize"
+        Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <StackPanel Margin="26,22,26,22">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+            <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
+                <TextBlock Text="&#xE774;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="17" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{l:T 'Share over the internet'}" FontSize="18" FontWeight="SemiBold"/>
+                <TextBlock Text="{l:T 'MoonlightWeb in your friends’ browser, with a trycloudflare link'}" FontSize="12" Foreground="{StaticResource Muted}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- MoonlightWeb -->
+        <Border CornerRadius="12" Padding="14,11" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,14">
+            <DockPanel>
+                <Button x:Name="WebStartButton" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="8,0,0,0" Padding="10,6"
+                        Content="{l:T 'Start'}" Click="WebStart_Click" VerticalAlignment="Center"/>
+                <Ellipse x:Name="WebDot" DockPanel.Dock="Left" Width="8" Height="8" Fill="#5A6384" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <StackPanel>
+                    <TextBlock Text="MoonlightWeb" FontSize="13" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="WebText" FontSize="11.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 1. Enlace -->
+        <TextBlock Style="{StaticResource Label}" Text="{l:T '1 · PUBLIC LINK'}"/>
+        <Border CornerRadius="12" Padding="14,11" Background="{StaticResource PanelHi}" Margin="0,6,0,4">
+            <DockPanel>
+                <Button x:Name="CopyUrlButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8C8;" Click="CopyUrl_Click"
+                        ToolTip="{l:T 'Copy the link'}" AutomationProperties.Name="{l:T 'Copy link'}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="UrlText" Style="{StaticResource Mono}" FontSize="13.5" Foreground="{StaticResource Cyan}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" Text="{l:T 'closed'}"/>
+            </DockPanel>
+        </Border>
+        <DockPanel Margin="0,4,0,16">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="OpenTunnelButton" Style="{StaticResource PrimaryButton}" Margin="0" Padding="14,7" Click="OpenTunnel_Click" Content="{l:T 'Open link'}"/>
+                <Button x:Name="CloseTunnelButton" Style="{StaticResource DangerButton}" Margin="8,0,0,0" Padding="14,7" Click="CloseTunnel_Click" Content="{l:T 'Close link'}"/>
+            </StackPanel>
+            <TextBlock x:Name="TunnelHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="2,0,12,0"
+                       Text="{l:T 'Each time you open it you get a new address. It stays open even if you close LumenBox.'}"/>
+        </DockPanel>
+
+        <!-- 2. PIN -->
+        <TextBlock Style="{StaticResource Label}" Text="{l:T '2 · PIN FOR A FRIEND'}"/>
+        <Border CornerRadius="12" Padding="14,11" Background="{StaticResource PanelHi}" Margin="0,6,0,4">
+            <DockPanel>
+                <Button x:Name="CopyPinButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8C8;" Click="CopyPin_Click"
+                        ToolTip="{l:T 'Copy the PIN'}" AutomationProperties.Name="{l:T 'Copy PIN'}" VerticalAlignment="Center" IsEnabled="False"/>
+                <Button x:Name="NewPinButton" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="0,0,6,0" Padding="12,6" Click="NewPin_Click"
+                        Content="{l:T 'New PIN'}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="PinText" Style="{StaticResource Mono}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Text="—"/>
+            </DockPanel>
+        </Border>
+        <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,2,0,16"
+                   Text="{l:T 'Each PIN works for a single device: the first one to use it becomes trusted (90 days if they tick “remember me”). For another friend or device, get a new PIN; those already in stay in.'}"/>
+
+        <Button x:Name="CopyMessageButton" Style="{StaticResource BaseButton}" Margin="0,0,0,16" Padding="10,8" HorizontalAlignment="Stretch" Click="CopyMessage_Click" IsEnabled="False">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE8BD;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                <TextBlock x:Name="CopyMessageText" Text="{l:T 'Copy message for your friend (link + PIN)'}"/>
+            </StackPanel>
+        </Button>
+
+        <Border CornerRadius="12" Padding="14,11" Background="#14FFB547" BorderBrush="#40FFB547" BorderThickness="1" Margin="0,0,0,16">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="#FFB547"
+                           VerticalAlignment="Top" Margin="0,1,10,0"/>
+                <TextBlock FontSize="12" Foreground="#FFB547" TextWrapping="Wrap"
+                           Text="{l:T 'Anyone with the link and a PIN can play on the users you have added in MoonlightWeb. Give the PIN only to your friends and close the link when you are done. The picture travels through Cloudflare: a bit more delay than at home.'}"/>
+            </DockPanel>
+        </Border>
+
+        <Border x:Name="OthersBox" CornerRadius="12" Padding="14,11" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,16" Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="{l:T 'Close it'}" Click="StopOthers_Click" VerticalAlignment="Center" Margin="8,0,-6,0"/>
+                <TextBlock x:Name="OthersText" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+            </DockPanel>
+        </Border>
+
+        <Border x:Name="StatusBorder" CornerRadius="10" Padding="12,9" BorderThickness="1" Visibility="Collapsed" Margin="0,0,0,16"
+                Background="#14FF5C7A" BorderBrush="#40FF5C7A">
+            <TextBlock x:Name="StatusText" FontSize="12.5" TextWrapping="Wrap" Foreground="#FF5C7A"/>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Style="{StaticResource BaseButton}" Content="{l:T 'Close'}" IsCancel="True" Margin="0"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

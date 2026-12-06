@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>LumenBox.Core</RootNamespace>
+    <!-- When publishing self-contained, don't ask for runtime packs it doesn't use (ASP.NET, desktop). -->
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Translations: one JSON per language, { "English text": "translation" } (see L.cs). -->
+    <EmbeddedResource Include="..\..\i18n\*.json" LogicalName="LumenBox.Core.i18n.%(Filename).json" />
+  </ItemGroup>
+</Project>

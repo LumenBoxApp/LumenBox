@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>LumenBox.Service</RootNamespace>
+    <AssemblyName>LumenBox.Service</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <!-- Self-contained: only the .NET runtime pack (not the ASP.NET or desktop ones). -->
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LumenBox.Core\LumenBox.Core.csproj" />
+    <None Include="ops.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="stats.ps1" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

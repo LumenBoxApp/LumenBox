@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LumenBox.Core/LumenBox.Core.csproj" />
+    <Project Path="src/LumenBox.Service/LumenBox.Service.csproj" />
+    <Project Path="src/LumenBox.App/LumenBox.App.csproj" />
+  </Folder>
+</Solution>

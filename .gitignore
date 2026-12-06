@@ -1,0 +1,12 @@
+# Build output
+out/
+bin/
+obj/
+*.nupkg
+*.user
+.vs/
+
+# Personal and internal notes (not published)
+CLAUDE.md
+PLAN.md
+.claude/

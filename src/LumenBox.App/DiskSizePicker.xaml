@@ -1,0 +1,80 @@
+<UserControl x:Class="LumenBox.App.DiskSizePicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:LumenBox.App">
+    <UserControl.Resources>
+        <!-- Dark slider with the track in the logo gradient -->
+        <Style x:Key="ThumbStyle" TargetType="Thumb">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Ellipse Width="18" Height="18" Fill="White" Stroke="{StaticResource Violet}" StrokeThickness="3">
+                            <Ellipse.Effect>
+                                <DropShadowEffect Color="{StaticResource BlendColor}" BlurRadius="12" ShadowDepth="0" Opacity="0.8"/>
+                            </Ellipse.Effect>
+                        </Ellipse>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TrackFill" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Border Height="6" CornerRadius="3" Background="{TemplateBinding Background}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DarkSlider" TargetType="Slider">
+            <Setter Property="Focusable" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Height="26" Background="Transparent">
+                            <Track x:Name="PART_Track" VerticalAlignment="Center">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Style="{StaticResource TrackFill}" Background="{StaticResource BrandGradientH}" Command="Slider.DecreaseLarge"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Style="{StaticResource TrackFill}" Background="{StaticResource Line}" Command="Slider.IncreaseLarge"/>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Style="{StaticResource ThumbStyle}"/>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="StepBtn" TargetType="Button" BasedOn="{StaticResource BaseButton}">
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="Margin" Value="0"/>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <DockPanel>
+            <Button DockPanel.Dock="Left" Style="{StaticResource StepBtn}" Content="&#xE738;" Click="Down_Click"
+                    AutomationProperties.Name="{l:T '1 GB less'}" ToolTip="{l:T '1 GB less'}"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource StepBtn}" Content="&#xE710;" Click="Up_Click"
+                    AutomationProperties.Name="{l:T '1 GB more'}" ToolTip="{l:T '1 GB more'}"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,8,0">
+                <TextBox x:Name="Box" Style="{StaticResource Field}" Width="72" HorizontalContentAlignment="Right" MaxLength="4"
+                         FontSize="15" FontWeight="SemiBold" Padding="8,5" AutomationProperties.Name="{l:T 'Size in GB'}"
+                         PreviewTextInput="Box_PreviewTextInput" LostKeyboardFocus="Box_LostKeyboardFocus" KeyDown="Box_KeyDown"/>
+                <TextBlock Text="{l:T 'GB'}" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            </StackPanel>
+            <Slider x:Name="Slider" Style="{StaticResource DarkSlider}" Margin="12,0,0,0" VerticalAlignment="Center"
+                    IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" LargeChange="16"
+                    ValueChanged="Slider_ValueChanged" AutomationProperties.Name="{l:T 'Disk size'}"/>
+        </DockPanel>
+        <DockPanel Margin="58,2,58,0">
+            <TextBlock x:Name="MaxText" DockPanel.Dock="Right" FontSize="10.5" Foreground="{StaticResource Faint}"/>
+            <TextBlock x:Name="MinText" FontSize="10.5" Foreground="{StaticResource Faint}"/>
+        </DockPanel>
+    </StackPanel>
+</UserControl>

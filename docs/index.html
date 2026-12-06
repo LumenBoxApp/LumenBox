@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LumenBox — One PC, a Windows for every player</title>
+<meta name="description" content="LumenBox turns a Windows 11 PC into several isolated computers to play at the same time over Moonlight. Each user gets their own Windows in a lightweight VM with the shared GPU.">
+<link rel="icon" href="assets/favicon.ico">
+<meta property="og:title" content="LumenBox — One PC, a Windows for every player">
+<meta property="og:description" content="Several isolated Windows on one PC, each with the shared GPU, its own screen, audio and Moonlight.">
+<meta property="og:image" content="assets/logo.png">
+<style>
+:root{
+  --bg:#070912; --panel:#0E1220; --panel-hi:#151A2C; --line:#222A44; --line-soft:#1a2036;
+  --text:#EAF0FF; --muted:#8A93B2; --faint:#5A6384;
+  --cyan:#1EE8FF; --violet:#9B4DFF; --blend:#6C63FF; --green:#2EF2B8; --amber:#FFB547; --red:#FF5C7A;
+  --grad:linear-gradient(120deg,var(--cyan),var(--blend) 55%,var(--violet));
+  --radius:18px; --max:1180px;
+  --font:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,Inter,Roboto,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+img{display:block;max-width:100%}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.eyebrow{font:600 12px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--cyan);display:inline-flex;align-items:center;gap:10px}
+.eyebrow::before{content:"";width:18px;height:2px;border-radius:2px;background:var(--grad)}
+h1,h2,h3{line-height:1.1;letter-spacing:-.02em}
+h2{font-size:clamp(30px,4vw,46px);font-weight:700;margin:14px 0 16px}
+.lead{color:var(--muted);font-size:clamp(16px,1.6vw,18.5px);max-width:640px}
+section{position:relative;padding:110px 0}
+
+/* Background: aurora and grid */
+.aurora{position:fixed;inset:0;z-index:-2;pointer-events:none;
+  background:
+   radial-gradient(900px 520px at 78% -8%,rgba(155,77,255,.20),transparent 60%),
+   radial-gradient(760px 480px at 8% 4%,rgba(30,232,255,.13),transparent 60%),
+   radial-gradient(900px 700px at 50% 120%,rgba(108,99,255,.12),transparent 60%)}
+.grid-bg{position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background-image:linear-gradient(var(--line-soft) 1px,transparent 1px),linear-gradient(90deg,var(--line-soft) 1px,transparent 1px);
+  background-size:56px 56px;mask-image:radial-gradient(ellipse 70% 60% at 50% 30%,#000 30%,transparent 75%);opacity:.55}
+
+/* Navigation */
+header{position:fixed;top:0;left:0;right:0;z-index:50;transition:background .25s,border-color .25s,backdrop-filter .25s;border-bottom:1px solid transparent}
+header.scrolled{background:rgba(7,9,18,.72);backdrop-filter:blur(14px);border-color:var(--line)}
+.nav{display:flex;align-items:center;gap:28px;height:68px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;letter-spacing:-.01em}
+.brand img{width:34px;height:34px;border-radius:9px;box-shadow:0 0 22px rgba(108,99,255,.45)}
+.nav-links{display:flex;gap:24px;margin-left:12px}
+.nav-links a{color:var(--muted);font-size:14.5px;transition:color .2s}
+.nav-links a:hover{color:var(--text)}
+.nav-cta{margin-left:auto;display:flex;gap:10px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:9px;border-radius:12px;padding:11px 18px;font-weight:600;font-size:15px;border:1px solid var(--line);background:var(--panel-hi);transition:transform .15s,border-color .2s,box-shadow .2s,background .2s;cursor:pointer;white-space:nowrap}
+.btn:hover{transform:translateY(-1px);border-color:#34406a;background:#1B2138}
+.btn-primary{border:0;background:var(--grad);color:#fff;box-shadow:0 8px 30px -8px rgba(108,99,255,.75)}
+.btn-primary:hover{background:var(--grad);box-shadow:0 10px 38px -8px rgba(30,232,255,.65)}
+.btn-lg{padding:15px 24px;font-size:16px;border-radius:14px}
+.btn svg{width:17px;height:17px}
+.menu-btn{display:none;background:none;border:0;color:var(--text);margin-left:auto}
+
+/* Hero */
+.hero{padding:150px 0 90px}
+.hero-grid{display:grid;grid-template-columns:1.02fr 1fr;gap:56px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:9px;padding:6px 14px 6px 8px;border:1px solid var(--line);border-radius:999px;background:rgba(14,18,32,.7);font-size:13px;color:var(--muted);margin-bottom:26px}
+.pill b{background:var(--grad);color:#fff;font-size:11px;padding:3px 9px;border-radius:999px;letter-spacing:.04em}
+.hero h1{font-size:clamp(38px,4.6vw,60px);font-weight:800;margin:18px 0 22px}
+.hero .lead{margin-bottom:34px}
+.hero-ctas{display:flex;gap:12px;flex-wrap:wrap}
+.hero-meta{display:flex;gap:22px;flex-wrap:wrap;margin-top:30px;color:var(--faint);font-size:13.5px}
+.hero-meta span{display:inline-flex;align-items:center;gap:8px}
+.hero-meta i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+
+/* Console mockup */
+.mock{position:relative;border-radius:22px;background:linear-gradient(180deg,rgba(21,26,44,.92),rgba(14,18,32,.96));border:1px solid var(--line);box-shadow:0 40px 100px -30px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.02) inset;overflow:hidden}
+.mock::before{content:"";position:absolute;inset:-1px;border-radius:22px;padding:1px;background:linear-gradient(140deg,rgba(30,232,255,.55),transparent 35%,transparent 65%,rgba(155,77,255,.55));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.mock-bar{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.mock-bar img{width:22px;height:22px;border-radius:6px}
+.mock-bar strong{font-size:14px}
+.mock-status{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.dot.amber{background:var(--amber);box-shadow:0 0 10px var(--amber)}
+.dot.gray{background:var(--faint);box-shadow:none}
+.mock-body{padding:18px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stat small{display:block;font:600 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--faint);margin-bottom:7px}
+.stat b{font-size:17px}
+.bar{height:4px;border-radius:4px;background:#1a2036;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--grad)}
+.users{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.u{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;position:relative;overflow:hidden}
+.u.on{border-color:rgba(155,77,255,.45)}
+.u.on::after{content:"";position:absolute;left:12px;right:12px;top:0;height:2px;background:var(--grad);border-radius:0 0 3px 3px}
+.u-head{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.av{width:24px;height:24px;border-radius:7px;background:var(--grad);display:grid;place-items:center;font-weight:700;font-size:12px}
+.u-head b{font-size:12.5px}
+.u-head .dot{margin-left:auto}
+.screen{height:74px;border-radius:9px;border:1px solid var(--line);position:relative;overflow:hidden;margin-bottom:8px}
+.screen.s1{background:radial-gradient(120% 90% at 30% 110%,#ff8a3d 0,#b63d6e 35%,#3b1d5e 70%,#141a33 100%)}
+.screen.s2{background:radial-gradient(100% 120% at 80% 0%,#1ee8ff 0,#1a7fbf 30%,#14325e 65%,#0c1328 100%)}
+.screen.s3{background:#0B0E1A;display:grid;place-items:center;color:var(--faint);font-size:10.5px}
+.screen .hud{position:absolute;left:6px;bottom:6px;font:600 9px/1 var(--mono);background:rgba(7,9,18,.7);padding:3px 6px;border-radius:5px;color:#cfe}
+.u small{display:block;font-size:10.5px;color:var(--muted)}
+.mock-foot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:var(--faint);font-size:11.5px}
+.floating{position:absolute;right:-18px;bottom:-22px;background:var(--panel-hi);border:1px solid var(--line);border-radius:14px;padding:10px 14px;font-size:12.5px;display:flex;gap:10px;align-items:center;box-shadow:0 20px 50px -20px #000;animation:float 6s ease-in-out infinite}
+.floating .ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:rgba(46,242,184,.12);color:var(--green)}
+@keyframes float{50%{transform:translateY(-8px)}}
+
+/* Technology strip */
+.strip{padding:26px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:rgba(14,18,32,.45)}
+.strip .wrap{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;color:var(--muted);font-size:14px}
+.strip span{display:inline-flex;align-items:center;gap:10px}
+.strip svg{width:18px;height:18px;color:var(--cyan)}
+
+/* Tarjetas */
+.cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:52px}
+.card{background:linear-gradient(180deg,rgba(21,26,44,.75),rgba(14,18,32,.75));border:1px solid var(--line);border-radius:var(--radius);padding:28px;transition:transform .25s,border-color .25s}
+.card:hover{transform:translateY(-4px);border-color:#34406a}
+.icon{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;margin-bottom:20px;background:linear-gradient(140deg,rgba(30,232,255,.16),rgba(155,77,255,.16));border:1px solid rgba(108,99,255,.35)}
+.icon svg{width:22px;height:22px;color:var(--cyan)}
+.card h3{font-size:20px;margin-bottom:10px}
+.card p{color:var(--muted);font-size:15px}
+.tag{display:inline-block;margin-top:18px;font:600 10.5px/1 var(--mono);letter-spacing:.14em;color:var(--violet)}
+
+/* Comparison */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:48px}
+.cmp{border-radius:var(--radius);padding:28px;border:1px solid var(--line);background:var(--panel)}
+.cmp.good{border-color:rgba(30,232,255,.35);background:linear-gradient(160deg,rgba(30,232,255,.07),rgba(155,77,255,.07))}
+.cmp h3{font-size:17px;margin-bottom:16px;display:flex;align-items:center;gap:10px}
+.cmp ul{list-style:none;display:grid;gap:11px}
+.cmp li{display:flex;gap:10px;color:var(--muted);font-size:15px}
+.cmp li::before{content:"–";color:var(--faint);flex:none}
+.cmp.good li{color:var(--text)}
+.cmp.good li::before{content:"✓";color:var(--green)}
+
+/* Pasos */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:52px;counter-reset:s}
+.step{position:relative;padding:30px 28px;border-radius:var(--radius);border:1px solid var(--line);background:var(--panel)}
+.step .n{font:700 13px/1 var(--mono);color:var(--cyan);display:flex;align-items:center;gap:10px;margin-bottom:22px}
+.step .n::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+.step h3{font-size:21px;margin-bottom:10px}
+.step p{color:var(--muted);font-size:15px}
+.step .time{margin-top:18px;display:inline-flex;gap:8px;align-items:center;font-size:12.5px;color:var(--faint);border:1px solid var(--line);padding:5px 10px;border-radius:999px}
+.flow{margin-top:26px;padding:16px 20px;border-radius:14px;border:1px dashed #2c3556;color:var(--muted);font-size:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.flow code{font-family:var(--mono);font-size:12.5px;color:var(--text);background:var(--panel-hi);padding:3px 8px;border-radius:7px;border:1px solid var(--line)}
+.flow .arr{color:var(--faint)}
+
+/* Consola grande */
+.console-grid{display:grid;grid-template-columns:.85fr 1.15fr;gap:56px;align-items:center}
+.checks{list-style:none;display:grid;gap:14px;margin-top:28px}
+.checks li{display:flex;gap:12px;align-items:flex-start;color:var(--muted)}
+.checks li b{color:var(--text);font-weight:600}
+.checks .ck{flex:none;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;background:rgba(30,232,255,.12);color:var(--cyan);font-size:12px;margin-top:2px}
+.app{border-radius:20px;border:1px solid var(--line);background:var(--panel);overflow:hidden;box-shadow:0 40px 90px -35px #000}
+.app-top{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);background:linear-gradient(90deg,rgba(155,77,255,.08),transparent)}
+.app-top img{width:34px;height:34px;border-radius:10px}
+.app-top .t b{display:block;font-size:17px}
+.app-top .t small{color:var(--muted);font-size:11.5px}
+.svc{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;border:1px solid var(--line);border-radius:12px;padding:7px 12px;color:var(--muted)}
+.app-card{margin:18px;border:1px solid rgba(155,77,255,.4);border-radius:16px;padding:18px;position:relative;background:var(--panel)}
+.app-card::before{content:"";position:absolute;left:20px;right:20px;top:0;height:3px;background:var(--grad);border-radius:0 0 3px 3px}
+.ac-head{display:flex;align-items:center;gap:11px;margin-bottom:14px}
+.ac-head .av{width:36px;height:36px;font-size:16px;border-radius:10px}
+.ac-head b{font-size:16px;display:block}
+.ac-head small{color:var(--muted);font-size:11.5px}
+.chip{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--green);background:rgba(46,242,184,.1);padding:5px 11px;border-radius:999px}
+.ac-body{display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
+.ac-screen{border-radius:11px;border:1px solid var(--line);min-height:150px;background:radial-gradient(130% 100% at 20% 100%,#ff8a3d 0,#c2416b 28%,#4b2370 58%,#121833 100%);position:relative;overflow:hidden}
+.ac-screen .hud{position:absolute;left:8px;bottom:8px;font-size:10.5px;background:rgba(7,9,18,.75);padding:4px 8px;border-radius:7px;display:flex;gap:6px;align-items:center}
+.addr{background:var(--panel-hi);border-radius:11px;padding:9px 12px;margin-bottom:10px}
+.addr small{font:600 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--faint)}
+.addr div{font-family:var(--mono);color:var(--cyan);font-size:14px;margin-top:4px}
+.meter{margin-bottom:9px}
+.meter .l{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+.meter .l span:first-child{font:600 9.5px/1.6 var(--mono);letter-spacing:.12em;color:var(--faint)}
+.update{margin-top:14px;border:1px solid rgba(255,181,71,.3);background:rgba(255,181,71,.07);color:var(--amber);border-radius:11px;padding:9px 12px;font-size:12px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.update span.b{border:1px solid var(--line);background:var(--panel-hi);color:var(--text);padding:4px 10px;border-radius:9px;white-space:nowrap}
+.actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.actions span{text-align:center;font-size:12px;padding:9px 6px;border-radius:10px;border:1px solid var(--line);background:var(--panel-hi)}
+.actions span.p{background:var(--grad);border:0;color:#fff;font-weight:600}
+.actions span.d{color:#FF8FA3;border-color:rgba(255,92,122,.35);background:rgba(255,92,122,.06)}
+
+/* Friends */
+.net{display:grid;grid-template-columns:1fr auto 1.1fr auto 1fr;gap:14px;align-items:center;margin-top:48px}
+.node{border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:20px;text-align:center}
+.node.cloud{border-color:rgba(30,232,255,.35);background:linear-gradient(160deg,rgba(30,232,255,.07),rgba(155,77,255,.07))}
+.node b{display:block;font-size:16px;margin:8px 0 4px}
+.node small{color:var(--muted);font-size:13px;display:block}
+.node .em{font-size:26px}
+.node .ip{display:inline-block;margin-top:10px;font:600 12px/1 var(--mono);color:var(--cyan);background:var(--panel-hi);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+.link{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--faint);font:600 10.5px/1.3 var(--mono);letter-spacing:.08em;text-align:center}
+.link i{display:block;width:70px;height:2px;background:var(--grad);border-radius:2px;position:relative}
+.link i::after{content:"";position:absolute;right:-2px;top:-4px;border:5px solid transparent;border-left-color:var(--violet)}
+.link.rev i{transform:scaleX(-1)}
+.groups{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px;text-align:left}
+.grp{border:1px dashed #2c3556;border-radius:10px;padding:8px 10px;font-size:11.5px;color:var(--muted)}
+.grp b{font-size:12px;margin:0 0 2px;color:var(--text)}
+.grp.other{opacity:.55}
+.inv{margin-top:26px;display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.inv div{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px;font-size:13px;color:var(--muted)}
+.inv div b{display:block;color:var(--text);font-size:13.5px;margin-bottom:4px}
+.inv div span{font:700 11px/1 var(--mono);color:var(--cyan);display:block;margin-bottom:8px}
+
+/* Feature grid */
+.feat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:48px}
+.feat-grid .feat:last-child:nth-child(3n+1){grid-column:1/-1}
+.feat{padding:22px;border-radius:16px;border:1px solid var(--line);background:rgba(14,18,32,.7);transition:border-color .2s,background .2s}
+.feat:hover{border-color:#34406a;background:rgba(21,26,44,.8)}
+.feat svg{width:22px;height:22px;color:var(--violet);margin-bottom:14px}
+.feat h4{font-size:15.5px;margin-bottom:6px}
+.feat p{font-size:13.5px;color:var(--muted)}
+
+/* Usos */
+.uses{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:48px}
+.use{border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);background:var(--panel)}
+.use .art{height:150px;position:relative}
+.use .art.a1{background:radial-gradient(80% 120% at 80% 100%,rgba(155,77,255,.55),transparent 60%),radial-gradient(70% 100% at 10% 0%,rgba(30,232,255,.35),transparent 60%),#0c1124}
+.use .art.a2{background:radial-gradient(90% 120% at 20% 100%,rgba(255,138,61,.45),transparent 60%),radial-gradient(60% 90% at 90% 10%,rgba(155,77,255,.4),transparent 60%),#0c1124}
+.use .art.a3{background:radial-gradient(90% 120% at 50% 110%,rgba(46,242,184,.35),transparent 60%),radial-gradient(60% 90% at 10% 10%,rgba(108,99,255,.45),transparent 60%),#0c1124}
+.use .art span{position:absolute;left:22px;bottom:18px;font:700 42px/1 var(--mono);color:rgba(255,255,255,.14)}
+.use .txt{padding:24px}
+.use h3{font-size:19px;margin-bottom:8px}
+.use p{color:var(--muted);font-size:14.5px}
+
+/* Requirements and FAQ */
+.req-grid{display:grid;grid-template-columns:1fr 1.25fr;gap:40px;margin-top:48px;align-items:start}
+.req{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:8px 22px}
+.req div{display:flex;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid var(--line-soft);font-size:14.5px}
+.req div:last-child{border:0}
+.req span{color:var(--muted)}
+.req b{font-weight:600;text-align:right}
+details{border:1px solid var(--line);border-radius:14px;background:var(--panel);margin-bottom:10px;transition:border-color .2s}
+details[open]{border-color:#34406a}
+summary{cursor:pointer;list-style:none;padding:17px 20px;font-weight:600;font-size:15.5px;display:flex;justify-content:space-between;gap:16px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--cyan);font-size:20px;line-height:1;transition:transform .2s}
+details[open] summary::after{transform:rotate(45deg)}
+details p{padding:0 20px 18px;color:var(--muted);font-size:14.5px}
+
+/* Descarga */
+.download{padding:90px 0 120px}
+.dl{position:relative;border-radius:28px;padding:64px 48px;text-align:center;overflow:hidden;border:1px solid rgba(108,99,255,.4);background:radial-gradient(70% 120% at 50% 0%,rgba(108,99,255,.28),transparent 70%),var(--panel)}
+.dl img{width:84px;height:84px;margin:0 auto 22px;border-radius:22px;box-shadow:0 0 60px rgba(108,99,255,.6)}
+.dl h2{margin-top:0}
+.dl .lead{margin:0 auto 30px}
+.dl small{display:block;margin-top:18px;color:var(--faint);font-size:13px}
+
+footer{border-top:1px solid var(--line);padding:40px 0 50px;color:var(--faint);font-size:13px}
+footer .wrap{display:grid;grid-template-columns:1fr auto;gap:24px}
+footer .links{display:flex;gap:20px}
+footer a:hover{color:var(--text)}
+footer p{max-width:720px}
+
+/* Reveal on scroll */
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .7s ease,transform .7s ease}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none}.floating{animation:none}html{scroll-behavior:auto}}
+
+@media (max-width:980px){
+  .hero-grid,.console-grid,.req-grid{grid-template-columns:1fr}
+  .cards3,.steps,.uses{grid-template-columns:1fr}
+  .net{grid-template-columns:1fr}.link{flex-direction:row}.link i{width:2px;height:28px}.link i::after{display:none}
+  .inv{grid-template-columns:repeat(2,1fr)}
+  .feat-grid{grid-template-columns:repeat(2,1fr)}
+  .feat-grid .feat:last-child:nth-child(3n+1){grid-column:auto}
+  .compare{grid-template-columns:1fr}
+  .nav-links{display:none}
+  .floating{right:10px}
+}
+@media (max-width:560px){
+  section{padding:80px 0}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .users{grid-template-columns:1fr 1fr}.users .u:last-child{display:none}
+  .feat-grid{grid-template-columns:1fr}
+  .ac-body{grid-template-columns:1fr}
+  .nav-cta .btn:not(.btn-primary){display:none}
+  .dl{padding:48px 22px}
+  footer .wrap{grid-template-columns:1fr}
+}
+.inv div span.d{font:inherit;color:inherit;display:inline;margin:0}
+.lang{position:relative;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel-hi);border-radius:12px;padding:0 10px;height:44px;color:var(--muted);cursor:pointer}
+.lang svg{width:16px;height:16px;flex:none}
+.lang select{appearance:none;-webkit-appearance:none;background:transparent;border:0;color:var(--text);font:600 14px var(--font);cursor:pointer;outline:none;padding-right:2px}
+.lang select option{background:var(--panel);color:var(--text)}
+.lang:focus-within{border-color:var(--blend)}</style>
+</head>
+<body>
+<div class="aurora"></div>
+
+<header id="top">
+  <div class="wrap nav">
+    <a class="brand" href="#top"><img src="assets/logo.png" alt="">LumenBox</a>
+    <nav class="nav-links">
+      <a href="#product" data-i18n="nav.product">Product</a>
+      <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#app" data-i18n="nav.app">The app</a>
+      <a href="#friends" data-i18n="nav.friends">Friends</a>
+      <a href="#uses" data-i18n="nav.uses">Uses</a>
+      <a href="#faq" data-i18n="nav.faq">FAQ</a>
+    </nav>
+    <div class="nav-cta">
+      <label class="lang" title="Language">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        <select id="lang" aria-label="Language">
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="pt">Português</option>
+          <option value="fr">Français</option>
+          <option value="de">Deutsch</option>
+          <option value="ru">Русский</option>
+          <option value="zh">简体中文</option>
+        </select>
+      </label>
+      <a class="btn" href="https://github.com/Mau8283/LumenBox" data-repo>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        GitHub
+      </a>
+      <a class="btn btn-primary" href="#download" data-i18n="nav.download">Download</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- Hero -->
+<section class="hero">
+  <div class="grid-bg"></div>
+  <div class="wrap hero-grid">
+    <div class="reveal">
+      <a class="pill" href="#friends" data-i18n="hero.pill"><b>NEW</b> LumenBox 1.0 · in 7 languages, and your friends play from their home with no accounts ↓</a>
+      <div class="eyebrow">Windows 11 · NVIDIA GPU · Moonlight</div>
+      <h1 data-i18n="hero.title">One PC.<br><span class="grad-text">A Windows for every player.</span></h1>
+      <p class="lead" data-i18n="hero.lead">LumenBox turns your PC into several independent computers. Each person gets their own fully isolated Windows, with the shared graphics card, their own screen, sound and controller. You connect from Moonlight, on the TV, a phone or a laptop.</p>
+      <div class="hero-ctas">
+        <a class="btn btn-primary btn-lg" href="#download">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>
+          <span data-i18n="hero.cta">Download for Windows</span>
+        </a>
+        <a class="btn btn-lg" href="#how" data-i18n="nav.how">How it works</a>
+      </div>
+      <div class="hero-meta">
+        <span><i></i><span data-i18n="hero.m1">Free · MIT license</span></span>
+        <span><i></i><span data-i18n="hero.m2">No accounts</span></span>
+        <span><i></i><span data-i18n="hero.m3">Your users, on your PC</span></span>
+      </div>
+    </div>
+
+    <div class="reveal" style="position:relative">
+      <div class="mock" aria-label="LumenBox app preview">
+        <div class="mock-bar"><img src="assets/logo.png" alt=""><strong>LumenBox</strong>
+          <span class="mock-status"><span class="dot"></span><span data-i18n="mock.svc">Service running</span></span></div>
+        <div class="mock-body">
+          <div class="stats">
+            <div class="stat"><small data-i18n="mock.users">USERS</small><b>3</b><div class="bar"><i style="width:66%"></i></div></div>
+            <div class="stat"><small>CPU</small><b>38 %</b><div class="bar"><i style="width:38%"></i></div></div>
+            <div class="stat"><small>GPU</small><b>71 %</b><div class="bar"><i style="width:71%"></i></div></div>
+            <div class="stat"><small>RAM</small><b>14 GB</b><div class="bar"><i style="width:44%"></i></div></div>
+          </div>
+          <div class="users">
+            <div class="u on"><div class="u-head"><span class="av">L</span><b>livingroom</b><span class="dot"></span></div>
+              <div class="screen s1"><span class="hud">4K · 120 Hz</span></div><small>Moonlight · TV</small></div>
+            <div class="u on"><div class="u-head"><span class="av">L</span><b>laptop</b><span class="dot"></span></div>
+              <div class="screen s2"><span class="hud">1080p · 144 Hz</span></div><small>Moonlight · Steam Deck</small></div>
+            <div class="u"><div class="u-head"><span class="av">G</span><b>guest</b><span class="dot gray"></span></div>
+              <div class="screen s3" data-i18n="mock.off">Off</div><small data-i18n="mock.ready">Ready to start</small></div>
+          </div>
+          <div class="mock-foot"><span data-i18n="mock.port">192.168.1.20 · one port per user</span><span data-i18n="mock.upd">updated 2 s ago</span></div>
+        </div>
+      </div>
+      <div class="floating"><span class="ic">✓</span><div data-i18n="mock.toast"><b>laptop</b> is ready for Moonlight<br><span style="color:var(--muted)">started in 48 s</span></div></div>
+    </div>
+  </div>
+</section>
+
+<div class="strip">
+  <div class="wrap">
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span data-i18n="strip.1">A lightweight VM per user</span></span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10h2v4H8zM14 10h2v4h-2z"/></svg><span data-i18n="strip.2">Shared GPU with NVENC</span></span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg><span data-i18n="strip.3">Works with Moonlight</span></span>
+    <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 12h4m-2-2v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg><span data-i18n="strip.4">Their own controller, audio and screen</span></span>
+  </div>
+</div>
+
+<!-- Product -->
+<section id="product">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="prod.eyebrow">What it does</div>
+      <h2 data-i18n="prod.title">Several computers in a single tower.</h2>
+      <p class="lead" data-i18n="prod.lead">No shared desktops or sessions stepping on each other: every user is a real Windows that starts, shuts down and updates on its own.</p>
+    </div>
+    <div class="cards3">
+      <article class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg></div>
+        <h3 data-i18n="prod.c1.t">Real isolation</h3>
+        <p data-i18n="prod.c1.p">Each user lives in their own lightweight virtual machine, the same technology WSL2 and Windows Sandbox use. Nobody else sees their games, accounts or files.</p>
+        <span class="tag" data-i18n="prod.c1.tag">THEIR OWN WINDOWS</span>
+      </article>
+      <article class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 11h3v2H6zM15 11h3v2h-3z"/></svg></div>
+        <h3 data-i18n="prod.c2.t">The graphics card, for everyone</h3>
+        <p data-i18n="prod.c2.p">The NVIDIA GPU is shared between the running users with GPU-PV, without splitting it up. Everyone plays with full acceleration and streams with NVENC in H.264, HEVC or AV1.</p>
+        <span class="tag">GPU-PV · NVENC</span>
+      </article>
+      <article class="card reveal">
+        <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg></div>
+        <h3 data-i18n="prod.c3.t">The Moonlight you know</h3>
+        <p data-i18n="prod.c3.p">Each user has their own address and pairing. From the TV, a phone, a Steam Deck or another PC: add the address in Moonlight, type the PIN in the app and play.</p>
+        <span class="tag" data-i18n="prod.c3.tag">NO NEW CLIENTS</span>
+      </article>
+    </div>
+
+    <div class="compare">
+      <div class="cmp reveal">
+        <h3><span class="dot gray"></span><span data-i18n="cmp.a.t">Sharing a desktop or a session</span></h3>
+        <ul>
+          <li data-i18n="cmp.a.1">One person's programs can see or disturb the other's</li>
+          <li data-i18n="cmp.a.2">A freeze or a restart affects everyone</li>
+          <li data-i18n="cmp.a.3">Anti-cheats and launchers that refuse to open twice</li>
+          <li data-i18n="cmp.a.4">A single Windows to update… that breaks for everyone</li>
+        </ul>
+      </div>
+      <div class="cmp good reveal">
+        <h3><span class="dot"></span><span data-i18n="cmp.b.t">A LumenBox user</span></h3>
+        <ul>
+          <li data-i18n="cmp.b.1">Their own Windows, with their account, games and desktop</li>
+          <li data-i18n="cmp.b.2">It restarts or freezes without touching the others</li>
+          <li data-i18n="cmp.b.3">Everyone opens their games and launchers like on a normal PC</li>
+          <li data-i18n="cmp.b.4">Their own virtual screen, audio and controller</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- How it works -->
+<section id="how" style="background:linear-gradient(180deg,transparent,rgba(14,18,32,.55),transparent)">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="nav.how">How it works</div>
+      <h2 data-i18n="how.title">Prepare, create, play.</h2>
+      <p class="lead" data-i18n="how.lead">The installer turns on whatever Windows needs. After that, everything is done from the app.</p>
+    </div>
+    <div class="steps">
+      <div class="step reveal">
+        <div class="n">01</div>
+        <h3 data-i18n="how.1.t">Prepare the PC</h3>
+        <p data-i18n="how.1.p">Pick the official Windows 11 ISO and LumenBox builds a base image that every user will come from. You only do it once.</p>
+        <span class="time" data-i18n="how.1.time">⏱ 10–30 min, once</span>
+      </div>
+      <div class="step reveal">
+        <div class="n">02</div>
+        <h3 data-i18n="how.2.t">Create a user</h3>
+        <p data-i18n="how.2.p">Give it a name, RAM, CPUs and a disk. Its first start installs the virtual screen, audio, controllers and the streaming server.</p>
+        <span class="time" data-i18n="how.2.time">⏱ about 5 min</span>
+      </div>
+      <div class="step reveal">
+        <div class="n">03</div>
+        <h3 data-i18n="how.3.t">Connect with Moonlight</h3>
+        <p data-i18n="how.3.p">Copy its address, add it in Moonlight and type the PIN in “Pair”. Resolution and FPS adapt to each screen by themselves.</p>
+        <span class="time" data-i18n="how.3.time">⏱ ready in ~50 s every time</span>
+      </div>
+    </div>
+    <div class="flow reveal">
+      <span data-i18n="flow.t">Under the hood:</span>
+      <code data-i18n="flow.1">base image</code><span class="arr">→</span><code data-i18n="flow.2">differencing disk per user</code><span class="arr">→</span><code data-i18n="flow.3">lightweight VM + GPU-PV</code><span class="arr">→</span><code>Sunshine</code><span class="arr">→</span><code>Moonlight</code>
+    </div>
+  </div>
+</section>
+
+<!-- The app -->
+<section id="app">
+  <div class="wrap console-grid">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="nav.app">The app</div>
+      <h2 data-i18n="app.title">Everything in sight, without opening a console.</h2>
+      <p class="lead" data-i18n="app.lead">A desktop app for your PC and a Windows service that does the heavy lifting. Closing the window turns nothing off: LumenBox stays in the tray and tells you when something finishes.</p>
+      <ul class="checks">
+        <li><span class="ck">✓</span><span data-i18n="app.1"><b>Live thumbnail</b> of each user's screen, also on the sign-in screen or while it updates.</span></li>
+        <li><span class="ck">✓</span><span data-i18n="app.2"><b>CPU, GPU, RAM and disk</b> for each one, really measured. What can't be known shows as “unknown”.</span></li>
+        <li><span class="ck">✓</span><span data-i18n="app.3"><b>Rescue mode</b>: mouse, keyboard and Ctrl+Alt+Del inside the user even if Moonlight won't connect.</span></li>
+        <li><span class="ck">✓</span><span data-i18n="app.4"><b>One-click update</b> when you change the NVIDIA driver or a new version comes out.</span></li>
+        <li><span class="ck">✓</span><span data-i18n="app.5"><b>In your language</b>: English, Español, Português, Français, Deutsch, Русский and 简体中文.</span></li>
+      </ul>
+    </div>
+    <div class="reveal">
+      <div class="app">
+        <div class="app-top"><img src="assets/logo.png" alt=""><div class="t"><b class="grad-text">LumenBox</b><small data-i18n="ui.sub">Isolated users for playing over Moonlight</small></div>
+          <span class="svc"><span class="dot"></span><span data-i18n="ui.svc">Service · running</span></span></div>
+        <div class="app-card">
+          <div class="ac-head"><span class="av">L</span><div><b>livingroom</b><small data-i18n="ui.spec">Lightweight VM · 12 GB RAM · 8 CPUs</small></div><span class="chip"><span class="dot"></span><span data-i18n="ui.on">On</span></span></div>
+          <div class="ac-body">
+            <div class="ac-screen"><span class="hud"><span class="dot"></span><span data-i18n="ui.live">Live · Windows on for 2 h</span></span></div>
+            <div>
+              <div class="addr"><small data-i18n="ui.addr">ADDRESS IN MOONLIGHT</small><div>192.168.1.20:42989</div></div>
+              <div class="meter"><div class="l"><span>CPU</span><span data-i18n="ui.cpu">41 % of its 8 CPUs</span></div><div class="bar"><i style="width:41%"></i></div></div>
+              <div class="meter"><div class="l"><span>GPU</span><span data-i18n="ui.gpu">68 % · 5.1 GB VRAM</span></div><div class="bar"><i style="width:68%"></i></div></div>
+              <div class="meter"><div class="l"><span>RAM</span><span data-i18n="ui.ram">7.4 of 12 GB</span></div><div class="bar"><i style="width:62%"></i></div></div>
+              <div class="meter"><div class="l"><span data-i18n="ui.disk">DISK C:</span><span data-i18n="ui.diskv">212 of 256 GB</span></div><div class="bar"><i style="width:83%"></i></div></div>
+            </div>
+          </div>
+          <div class="update"><span data-i18n="ui.drv">The PC has a different GPU driver.</span><span class="b" data-i18n="ui.update">Update</span></div>
+          <div class="actions"><span class="p" data-i18n="ui.start">Start</span><span class="d" data-i18n="ui.stop">Shut down</span><span data-i18n="ui.restart">Restart</span><span data-i18n="ui.pair">Pair</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Friends -->
+<section id="friends" style="background:linear-gradient(180deg,transparent,rgba(14,18,32,.55),transparent)">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="fr.eyebrow">Play with friends</div>
+      <h2 data-i18n="fr.title">Your friend plays on your PC <span class="grad-text">from their home.</span></h2>
+      <p class="lead" data-i18n="fr.lead">You send them a file, they open it, and in under a minute they have a “Play on…” shortcut on their desktop. No ports to open on the router, no accounts for anything and no PIN to type.</p>
+    </div>
+
+    <div class="steps">
+      <div class="step reveal">
+        <div class="n">01</div>
+        <h3 data-i18n="fr.1.t">Turn on “from outside”</h3>
+        <p data-i18n="fr.1.p">On the user's card, click “Play with friends” and “Turn on”. LumenBox installs the connection (Cloudflare WARP) <b>inside that user</b>. Your PC and your other users are not touched.</p>
+        <span class="time" data-i18n="fr.1.time">⏱ under 1 min, once</span>
+      </div>
+      <div class="step reveal">
+        <div class="n">02</div>
+        <h3 data-i18n="fr.2.t">Invite your friend</h3>
+        <p data-i18n="fr.2.p">Type their name and LumenBox leaves “Play on livingroom (Ana).zip” on your desktop, with the “LumenBox Friend” program and their invitation. Send it however you like: Discord, WhatsApp, a USB stick… It works for pairing for 7 days.</p>
+        <span class="time" data-i18n="fr.2.time">⏱ 2 clicks</span>
+      </div>
+      <div class="step reveal">
+        <div class="n">03</div>
+        <h3 data-i18n="fr.3.t">Your friend opens it</h3>
+        <p data-i18n="fr.3.p">They extract it, open “LumenBox Friend” and the program does the rest by itself, in their own language. When it finishes, your friend has “Play on livingroom” on their desktop and gets in with Moonlight as if they were at your place.</p>
+        <span class="time" data-i18n="fr.3.time">⏱ ~20 s if they already have Moonlight</span>
+      </div>
+    </div>
+
+    <div class="inv reveal" aria-label="What the invitation does on the friend's PC">
+      <div><span>1</span><b data-i18n="inv.1.t">Installs WARP</b><span class="d" data-i18n="inv.1.p">Downloads it from Cloudflare, checks its signature and connects it. No login.</span></div>
+      <div><span>2</span><b data-i18n="inv.2.t">Joins your group</b><span class="d" data-i18n="inv.2.p">Their PC ends up in your PC's private network, and in no other.</span></div>
+      <div><span>3</span><b data-i18n="inv.3.t">Installs Moonlight</b><span class="d" data-i18n="inv.3.p">If they don't have it, from its official GitHub with the signature checked.</span></div>
+      <div><span>4</span><b data-i18n="inv.4.t">Pairs</b><span class="d" data-i18n="inv.4.p">It carries its own PIN and your LumenBox accepts it by itself.</span></div>
+      <div><span>5</span><b data-i18n="inv.5.t">Shortcut</b><span class="d" data-i18n="inv.5.p">“Play on livingroom” on their desktop, ready to use.</span></div>
+    </div>
+
+    <div class="net reveal" aria-label="Connection diagram">
+      <div class="node"><span class="em">🖥️</span><b data-i18n="net.you">Your PC</b><small data-i18n="net.you.s">The “livingroom” user, with WARP inside</small><span class="ip">100.96.0.4</span></div>
+      <div class="link"><i></i><span data-i18n="net.link">ENCRYPTED<br>OUTBOUND</span></div>
+      <div class="node cloud"><span class="em">☁️</span><b data-i18n="net.cf">Cloudflare network</b><small data-i18n="net.cf.s">Each PC with LumenBox is a closed group</small>
+        <div class="groups">
+          <div class="grp"><b data-i18n="net.g1">Your group</b>livingroom · Ana · Luis</div>
+          <div class="grp other"><b data-i18n="net.g2">Another PC</b><span data-i18n="net.g2.s">you can't see each other</span></div>
+        </div>
+      </div>
+      <div class="link rev"><i></i><span data-i18n="net.link">ENCRYPTED<br>OUTBOUND</span></div>
+      <div class="node"><span class="em">🎮</span><b data-i18n="net.friend">Your friend's PC</b><small>Moonlight + WARP</small><span class="ip">100.96.0.5</span></div>
+    </div>
+
+    <div class="compare">
+      <div class="cmp good reveal">
+        <h3><span class="dot"></span><span data-i18n="save.t">What you skip</span></h3>
+        <ul>
+          <li data-i18n="save.1">Opening ports or touching the router: both connections are outbound, so it works behind CGNAT, 4G or dorm networks</li>
+          <li data-i18n="save.2">Creating accounts: neither you nor your friend needs a Cloudflare or LumenBox account</li>
+          <li data-i18n="save.3">Dictating PINs or addresses: each invitation carries its own</li>
+          <li data-i18n="save.4">Changing anyone's internet: WARP only carries the traffic to your PC; everything else goes out as usual</li>
+        </ul>
+      </div>
+      <div class="cmp good reveal">
+        <h3><span class="dot"></span><span data-i18n="safe.t">What stays protected</span></h3>
+        <ul>
+          <li data-i18n="safe.1">Each PC is an isolated group: other LumenBox users can't reach yours, and you can't reach theirs</li>
+          <li data-i18n="safe.2">Your friend only reaches the user you shared, not your Windows or your home network</li>
+          <li data-i18n="safe.3">“Remove access” unpairs their Moonlight and takes them out of your group: they also lose the network within a couple of minutes</li>
+          <li data-i18n="safe.4">Nobody can sneak in with someone else's address: the group checks that each address belongs to the device asking for it</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Features -->
+<section style="padding-top:40px">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="feat.eyebrow">And also</div>
+      <h2 data-i18n="feat.title">The details that make it comfortable.</h2>
+    </div>
+    <div class="feat-grid">
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10"/></svg><h4 data-i18n="feat.1.t">Automatic resolution</h4><p data-i18n="feat.1.p">Each user adapts to the screen that connects: from 1080p60 to 1440p240 or 4K, and goes back by itself when you leave.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v10M6.3 6.3a8 8 0 1 0 11.4 0"/></svg><h4 data-i18n="feat.2.t">Clean shutdown</h4><p data-i18n="feat.2.p">When the PC shuts down, LumenBox first shuts down each user properly. The ones you mark start by themselves when it turns on.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h10M4 17h6"/></svg><h4 data-i18n="feat.3.t">RAM on demand</h4><p data-i18n="feat.3.p">Each user only uses the RAM it needs, up to its maximum, and “Free up” gives back to the PC what it no longer uses.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 12h4m-2-2v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg><h4 data-i18n="feat.4.t">Controllers and sound</h4><p data-i18n="feat.4.p">Virtual Xbox and DualShock controllers and a sound card of its own in each user, ready from the first start.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18"/></svg><h4 data-i18n="feat.5.t">Disks that grow</h4><p data-i18n="feat.5.p">They all start from the same base image: a new user only takes what changes. Enlarge its C: whenever you want.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/></svg><h4 data-i18n="feat.6.t">Up to date in one click</h4><p data-i18n="feat.6.p">The app notices when a user has old files or an NVIDIA driver different from the PC's, and updates it without losing anything.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg><h4 data-i18n="feat.7.t">Rescue and force off</h4><p data-i18n="feat.7.p">If something hangs: restart streaming, close programs or the session, or cut it off at once like pulling the plug.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><h4 data-i18n="feat.8.t">Friends from their home</h4><p data-i18n="feat.8.p">A .zip for your friend installs the connection (Cloudflare WARP) and Moonlight and pairs by itself. No ports to open, no accounts to create.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><h4 data-i18n="feat.9.t">Name them</h4><p data-i18n="feat.9.p">Change each user's display name with the pencil on its card. It stays paired and its new invitations use it.</p></div>
+      <div class="feat reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><h4 data-i18n="feat.10.t">Private by design</h4><p data-i18n="feat.10.p">No LumenBox accounts or telemetry: the users, their passwords and their disks stay on your PC.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- Uses -->
+<section id="uses">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="uses.eyebrow">What it's for</div>
+      <h2 data-i18n="uses.title">One tower, the whole house playing.</h2>
+    </div>
+    <div class="uses">
+      <article class="use reveal"><div class="art a1"><span>01</span></div><div class="txt"><h3 data-i18n="uses.1.t">Family and shared flats</h3><p data-i18n="uses.1.p">A single powerful graphics card for the living room, the kids' room and the laptop. Each one with their own Windows, saves and Steam.</p></div></article>
+      <article class="use reveal"><div class="art a2"><span>02</span></div><div class="txt"><h3 data-i18n="uses.2.t">Game nights with friends</h3><p data-i18n="uses.2.p">Create a guest user, pair their Moonlight and delete it when they leave. Your Windows never notices.</p></div></article>
+      <article class="use reveal"><div class="art a3"><span>03</span></div><div class="txt"><h3 data-i18n="uses.3.t">Homelab and testing</h3><p data-i18n="uses.3.p">Clean, disposable Windows installs to try programs, mods or settings without cluttering yours.</p></div></article>
+    </div>
+  </div>
+</section>
+
+<!-- Requirements and FAQ -->
+<section id="faq" style="padding-top:40px">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="faq.eyebrow">Requirements and questions</div>
+      <h2 data-i18n="faq.title">Before installing.</h2>
+    </div>
+    <div class="req-grid">
+      <div class="req reveal">
+        <div><span data-i18n="req.os">System</span><b data-i18n="req.os.v">Windows 11 Pro, Enterprise or Education (x64)</b></div>
+        <div><span data-i18n="req.gpu">Graphics</span><b data-i18n="req.gpu.v">NVIDIA with GPU-PV (GTX 10 series or later)</b></div>
+        <div><span data-i18n="req.cpu">Processor</span><b data-i18n="req.cpu.v">Virtualization enabled in the BIOS</b></div>
+        <div><span>RAM</span><b data-i18n="req.ram.v">16 GB minimum · 32 GB recommended</b></div>
+        <div><span data-i18n="req.disk">Disk</span><b data-i18n="req.disk.v">~30 GB for the base image + what each user takes</b></div>
+        <div><span data-i18n="req.win">Windows for the users</span><b data-i18n="req.win.v">Official Windows 11 ISO</b></div>
+        <div><span data-i18n="req.cli">Clients</span><b data-i18n="req.cli.v">Moonlight (free) on any device</b></div>
+      </div>
+      <div class="reveal">
+        <details open><summary data-i18n="q1.q">How is it different from opening several Windows sessions?</summary><p data-i18n="q1.a">Sessions share one Windows: programs can see each other, many games and anti-cheats refuse to open twice and one problem affects everyone. In LumenBox each user is an independent Windows inside a lightweight virtual machine.</p></details>
+        <details><summary data-i18n="q2.q">Do I lose performance with the virtual machine?</summary><p data-i18n="q2.a">The GPU is shared with GPU-PV, so each user gets full acceleration. It is split between the users playing at the same time: the more there are, the less each one gets.</p></details>
+        <details><summary data-i18n="q3.q">Do I need a Windows license per user?</summary><p data-i18n="q3.a">Each user is a Windows installation. LumenBox does not activate Windows for you: check your license terms for the use you have in mind.</p></details>
+        <details><summary data-i18n="q4.q">Does it work on Windows 11 Home?</summary><p data-i18n="q4.a">No. LumenBox needs Hyper-V, which Windows Home does not include. The installer checks it and turns on whatever is needed on Pro, Enterprise and Education.</p></details>
+        <details><summary data-i18n="q5.q">Can my friends play from their home?</summary><p data-i18n="q5.a">Yes. With “Play with friends”, LumenBox installs Cloudflare WARP inside that user (never on your PC) and gives you a .zip for your friend. When they extract it and open “LumenBox Friend”, it installs WARP and Moonlight and pairs by itself, without opening ports on your router or typing any PIN. No account is needed. See <a href="#friends" style="color:var(--cyan)">how it works</a>.</p></details>
+        <details><summary data-i18n="q6.q">What does my friend need?</summary><p data-i18n="q6.a">A PC with Windows 10 or 11 and internet. The invitation installs whatever is missing (Cloudflare WARP and Moonlight) and asks for administrator permission to do it. Since “LumenBox Friend” is not signed yet, Windows may warn the first time: “More info” → “Run anyway”.</p></details>
+        <details><summary data-i18n="q7.q">Who sees my traffic when a friend plays?</summary><p data-i18n="q7.a">The game goes encrypted over Cloudflare's network between your user and your friend's PC. LumenBox uses a small broker (an open-source Cloudflare Worker, in the <code>broker</code> folder of the repository) only to add and remove addresses from your group. It doesn't see the game and stores nothing but each group's WARP addresses. If you'd rather not depend on it, you can use your own free Cloudflare Zero Trust organization.</p></details>
+        <details><summary data-i18n="q8.q">How do I remove a friend's access?</summary><p data-i18n="q8.a">In “Play with friends”, click “Remove access” next to their name. Their Moonlight is unpaired and their PC leaves your group, so they stop reaching your PC within a couple of minutes. An invitation nobody has used can be deleted the same way, and it expires by itself after 7 days.</p></details>
+        <details><summary data-i18n="q9.q">What happens if I shut down the PC with users on?</summary><p data-i18n="q9.a">The LumenBox service shuts them down cleanly before Windows finishes shutting down, and when it turns back on it starts the ones you have marked by themselves.</p></details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Download -->
+<section id="download" class="download">
+  <div class="wrap">
+    <div class="dl reveal">
+      <img src="assets/logo.png" alt="LumenBox logo">
+      <div class="eyebrow" style="justify-content:center" data-i18n="dl.eyebrow">LumenBox for Windows 11</div>
+      <h2 data-i18n="dl.title">Your PC, multiplied.</h2>
+      <p class="lead" data-i18n="dl.lead">Download the installer, prepare the PC once with the Windows 11 ISO, create your first user and connect with Moonlight.</p>
+      <div class="hero-ctas" style="justify-content:center">
+        <a class="btn btn-primary btn-lg" href="https://github.com/Mau8283/LumenBox/releases/latest" data-repo>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>
+          <span data-i18n="dl.cta">Download LumenBox 1.0</span>
+        </a>
+        <a class="btn btn-lg" href="https://github.com/Mau8283/LumenBox" data-repo data-i18n="dl.code">View the code</a>
+      </div>
+      <small data-i18n="dl.small">Windows 11 x64 · Pro, Enterprise or Education · NVIDIA GPU</small>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="#top" style="margin-bottom:12px"><img src="assets/logo.png" alt="">LumenBox</a>
+      <p data-i18n="foot.p">LumenBox is an independent project. Moonlight, Sunshine, NVIDIA, Windows and Hyper-V are trademarks of their respective owners and are named only to describe compatibility; there is no official relationship with them.</p>
+    </div>
+    <div class="links">
+      <a href="https://github.com/Mau8283/LumenBox" data-repo>GitHub</a>
+      <a href="https://github.com/Mau8283/LumenBox/releases" data-repo data-i18n="foot.rel">Releases</a>
+      <a href="https://github.com/Mau8283/LumenBox/issues" data-repo data-i18n="foot.iss">Issues</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // Header background when scrolling.
+  const header = document.querySelector('header');
+  const onScroll = () => header.classList.toggle('scrolled', scrollY > 10);
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  // Soft reveal of the sections.
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 });
+  document.querySelectorAll('.reveal').forEach((el, i) => { el.style.transitionDelay = (i % 4) * 60 + 'ms'; io.observe(el); });
+
+  // Language: English is in the page; the others come from i18n/<code>.json (key → HTML). The choice is remembered.
+  const langs = ['en', 'es', 'pt', 'fr', 'de', 'ru', 'zh'];
+  const sel = document.getElementById('lang');
+  const nodes = [...document.querySelectorAll('[data-i18n]')];
+  nodes.forEach(n => n.dataset.en = n.innerHTML);
+  const meta = { title: document.title, desc: document.querySelector('meta[name=description]').content };
+  const cache = {};
+  async function setLang(code) {
+    if (!langs.includes(code)) code = 'en';
+    let dict = {};
+    if (code !== 'en') {
+      try { dict = cache[code] || (cache[code] = await (await fetch('i18n/' + code + '.json')).json()); }
+      catch { code = 'en'; }
+    }
+    nodes.forEach(n => { n.innerHTML = dict[n.dataset.i18n] || n.dataset.en; });
+    document.title = dict['meta.title'] || meta.title;
+    document.querySelector('meta[name=description]').content = dict['meta.desc'] || meta.desc;
+    document.documentElement.lang = code;
+    sel.value = code;
+    try { localStorage.setItem('lang', code); } catch {}
+  }
+  sel.addEventListener('change', () => setLang(sel.value));
+  let saved = null;
+  try { saved = new URLSearchParams(location.search).get('lang') || localStorage.getItem('lang'); } catch {}
+  if (saved && saved !== 'en') setLang(saved); else sel.value = 'en';
+</script>
+</body>
+</html>

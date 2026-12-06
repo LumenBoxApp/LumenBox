@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Product>LumenBox</Product>
+    <Version>1.0.0</Version>
+    <Company>LumenBox</Company>
+    <Copyright>LumenBox</Copyright>
+    <SatelliteResourceLanguages>es;pt-BR;fr;de;ru;zh-Hans</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>  </PropertyGroup>
+</Project>

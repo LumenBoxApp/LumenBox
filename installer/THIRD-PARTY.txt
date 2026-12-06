@@ -1,0 +1,29 @@
+LumenBox includes these third-party components, which are installed inside each isolated user
+(or, in the case of cloudflared, next to the app). Each one belongs to its authors and has its own license.
+
+Sunshine (streaming server for Moonlight)
+  Authors: LizardByte and contributors. License: GNU GPL v3.
+  Source code: https://github.com/LizardByte/Sunshine
+
+Virtual Display Driver (MttVDD, virtual display)
+  Authors: VirtualDrivers / MikeTheTech and contributors. License: MIT.
+  https://github.com/VirtualDrivers/Virtual-Display-Driver
+
+VB-CABLE Virtual Audio Device (virtual speaker)
+  Author: VB-Audio Software (Vincent Burel). Donationware.
+  https://vb-audio.com/Cable/
+
+ViGEmBus (virtual controllers)
+  Author: Nefarius Software Solutions. License: BSD 3-Clause.
+  https://github.com/nefarius/ViGEmBus
+
+cloudflared ("Share" link)
+  Author: Cloudflare, Inc. License: Apache 2.0.
+  https://github.com/cloudflare/cloudflared
+
+.NET (runtime included in the app)
+  Author: .NET Foundation and Microsoft. License: MIT.
+  https://github.com/dotnet/runtime
+
+Windows is not included: LumenBox creates the users from the official Windows 11 ISO chosen by whoever uses it.
+Each user's Windows needs its own license to be activated.
