@@ -233,5 +233,8 @@
   "q11.q": "Kann ich Benutzer vom Handy aus ein- und ausschalten?",
   "q11.a": "Ja, auf zwei Arten. Das Web-Panel zeigt deine Benutzer im Browser des Handys, mit Passwort, um sie zu starten, zu beenden oder neu zu starten, zu Hause oder unterwegs über einen temporären Link. Und „Wake PC“ in Moonlight startet einen ausgeschalteten Benutzer; wenn du willst, schaltet er sich von selbst aus, wenn eine Weile niemand gespielt hat.",
   "q12.q": "Wie sichere ich einen Benutzer oder bringe ihn auf einen anderen PC?",
-  "q12.a": "Mit Snapshots kehrst du dorthin zurück, wie ein Benutzer war, bevor du etwas ausprobiert hast. Ein Backup speichert ihn in einem Ordner: Das normale belegt nur das, was sich von der Basis deines PCs unterscheidet, und das portable nimmt das ganze Windows mit, mit Passwort verschlüsselt, um es auf einem anderen PC wiederherzustellen."
+  "q12.a": "Mit Snapshots kehrst du dorthin zurück, wie ein Benutzer war, bevor du etwas ausprobiert hast. Ein Backup speichert ihn in einem Ordner: Das normale belegt nur das, was sich von der Basis deines PCs unterscheidet, und das portable nimmt das ganze Windows mit, mit Passwort verschlüsselt, um es auf einem anderen PC wiederherzustellen.",
+  "dl.coffee": "LumenBox ist kostenlos und Open Source. Wenn es dir nützt, kannst du <a href='https://buymeacoffee.com/mau8283' target='_blank' rel='noopener'>mir einen Kaffee spendieren ☕</a>.",
+  "foot.credits": "Das Spielen im Browser ist dank <a href='https://github.com/linckosz/moonlight-web' target='_blank' rel='noopener'>Moonlight-Web</a> von linckosz möglich. Das Streaming in jedem Benutzer übernimmt Sunshine, die Clients sind Moonlight.",
+  "foot.coffee": "☕ Spendier mir einen Kaffee"
 }

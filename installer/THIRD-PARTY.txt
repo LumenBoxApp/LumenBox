@@ -25,5 +25,11 @@ cloudflared ("Share" link)
   Author: .NET Foundation and Microsoft. License: MIT.
   https://github.com/dotnet/runtime
 
+Also used, but not included (installed separately by whoever wants it):
+
+Moonlight-Web (play from a browser; the app adds each user to it)
+  Author: linckosz. Thanks for the web panel!
+  https://github.com/linckosz/moonlight-web
+
 Windows is not included: LumenBox creates the users from the official Windows 11 ISO chosen by whoever uses it.
 Each user's Windows needs its own license to be activated.

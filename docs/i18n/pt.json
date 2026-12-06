@@ -233,5 +233,8 @@
   "q11.q": "Posso ligar e desligar usuários pelo celular?",
   "q11.a": "Sim, de duas formas. O painel web mostra seus usuários no navegador do celular, com senha, para ligá-los, desligá-los ou reiniciá-los, em casa ou de fora com um link temporário. E “Wake PC” no Moonlight liga um usuário desligado; se quiser, ele se desliga sozinho quando ninguém joga há um tempo.",
   "q12.q": "Como protejo um usuário ou o levo para outro PC?",
-  "q12.a": "Com os snapshots você volta a como um usuário estava antes de testar algo. Um backup o salva numa pasta: o normal ocupa só o que difere da base do seu PC, e o portátil leva o Windows inteiro, criptografado com senha, para recuperá-lo em outro PC."
+  "q12.a": "Com os snapshots você volta a como um usuário estava antes de testar algo. Um backup o salva numa pasta: o normal ocupa só o que difere da base do seu PC, e o portátil leva o Windows inteiro, criptografado com senha, para recuperá-lo em outro PC.",
+  "dl.coffee": "O LumenBox é gratuito e de código aberto. Se ele for útil para você, pode <a href='https://buymeacoffee.com/mau8283' target='_blank' rel='noopener'>me pagar um café ☕</a>.",
+  "foot.credits": "Jogar pelo navegador é possível graças ao <a href='https://github.com/linckosz/moonlight-web' target='_blank' rel='noopener'>Moonlight-Web</a> de linckosz. O streaming dentro de cada usuário é feito pelo Sunshine, e os clientes são o Moonlight.",
+  "foot.coffee": "☕ Me pague um café"
 }

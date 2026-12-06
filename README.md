@@ -87,6 +87,18 @@ The installer ends up in `out\`.
 
 The third-party drivers and programs installed inside each user (`payload\`) are not in the repository: Sunshine, the virtual display, VB-CABLE and ViGEmBus. See [installer/THIRD-PARTY.txt](installer/THIRD-PARTY.txt) for where each one comes from and its license.
 
+## Credits
+
+- [Moonlight-Web](https://github.com/linckosz/moonlight-web) by linckosz: the web panel that lets friends play from a browser (phones, tablets, TVs) without installing Moonlight. LumenBox adds each user to it with one click.
+- [Sunshine](https://github.com/LizardByte/Sunshine), the streaming host inside each user, and [Moonlight](https://moonlight-stream.org), the client.
+- The rest of the third-party components are listed in [installer/THIRD-PARTY.txt](installer/THIRD-PARTY.txt).
+
+## Support
+
+LumenBox is free and open source, made in my spare time. If it's useful to you, you can [buy me a coffee ☕](https://buymeacoffee.com/mau8283): it pays for test hardware, code signing and time for new features.
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/mau8283)
+
 ## License
 
 [MIT](LICENSE). Third-party components keep their own licenses.

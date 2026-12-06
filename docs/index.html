@@ -253,6 +253,11 @@ footer .wrap{display:grid;grid-template-columns:1fr auto;gap:24px}
 footer .links{display:flex;gap:20px}
 footer a:hover{color:var(--text)}
 footer p{max-width:720px}
+footer p + p{margin-top:10px}
+footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.coffee-line{margin-top:18px;color:var(--muted);font-size:14px}
+.coffee-line a{color:var(--text);font-weight:600;text-decoration:underline;text-decoration-color:rgba(255,221,0,.6);text-underline-offset:3px}
+.coffee-line a:hover{text-decoration-color:#ffdd00}
 
 /* Reveal on scroll */
 .reveal{opacity:0;transform:translateY(22px);transition:opacity .7s ease,transform .7s ease}
@@ -715,6 +720,7 @@ footer p{max-width:720px}
         <a class="btn btn-lg" href="https://github.com/Mau8283/LumenBox" data-repo data-i18n="dl.code">View the code</a>
       </div>
       <small data-i18n="dl.small">Windows 11 x64 · Pro, Enterprise or Education · NVIDIA GPU</small>
+      <p class="coffee-line" data-i18n="dl.coffee">LumenBox is free and open source. If it’s useful to you, you can <a href="https://buymeacoffee.com/mau8283" target="_blank" rel="noopener">buy me a coffee ☕</a>.</p>
     </div>
   </div>
 </section>
@@ -725,11 +731,13 @@ footer p{max-width:720px}
     <div>
       <a class="brand" href="#top" style="margin-bottom:12px"><img src="assets/logo.png" alt="">LumenBox</a>
       <p data-i18n="foot.p">LumenBox is an independent project. Moonlight, Sunshine, NVIDIA, Windows and Hyper-V are trademarks of their respective owners and are named only to describe compatibility; there is no official relationship with them.</p>
+      <p data-i18n="foot.credits">Playing from the browser is possible thanks to <a href="https://github.com/linckosz/moonlight-web" target="_blank" rel="noopener">Moonlight-Web</a> by linckosz. Streaming inside each user is powered by Sunshine, and the clients by Moonlight.</p>
     </div>
     <div class="links">
       <a href="https://github.com/Mau8283/LumenBox" data-repo>GitHub</a>
       <a href="https://github.com/Mau8283/LumenBox/releases" data-repo data-i18n="foot.rel">Releases</a>
       <a href="https://github.com/Mau8283/LumenBox/issues" data-repo data-i18n="foot.iss">Issues</a>
+      <a href="https://buymeacoffee.com/mau8283" target="_blank" rel="noopener" data-i18n="foot.coffee">☕ Buy me a coffee</a>
     </div>
   </div>
 </footer>

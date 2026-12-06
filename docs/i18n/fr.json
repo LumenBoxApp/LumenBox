@@ -233,5 +233,8 @@
   "q11.q": "Puis-je allumer et éteindre les utilisateurs depuis mon téléphone ?",
   "q11.a": "Oui, de deux façons. Le panneau web affiche vos utilisateurs dans le navigateur du téléphone, avec un mot de passe, pour les démarrer, les éteindre ou les redémarrer, à la maison ou de l’extérieur avec un lien temporaire. Et « Wake PC » dans Moonlight démarre un utilisateur éteint ; si vous le souhaitez, il s’éteint tout seul quand personne n’a joué depuis un moment.",
   "q12.q": "Comment protéger un utilisateur ou le déplacer vers un autre PC ?",
-  "q12.a": "Avec les instantanés, vous revenez à l’état d’un utilisateur avant d’essayer quelque chose. Une sauvegarde l’enregistre dans un dossier : la normale ne prend que ce qui diffère de la base de votre PC, et la portable emporte tout le Windows, chiffré par un mot de passe, pour le restaurer sur un autre PC."
+  "q12.a": "Avec les instantanés, vous revenez à l’état d’un utilisateur avant d’essayer quelque chose. Une sauvegarde l’enregistre dans un dossier : la normale ne prend que ce qui diffère de la base de votre PC, et la portable emporte tout le Windows, chiffré par un mot de passe, pour le restaurer sur un autre PC.",
+  "dl.coffee": "LumenBox est gratuit et open source. S’il vous est utile, vous pouvez <a href='https://buymeacoffee.com/mau8283' target='_blank' rel='noopener'>m’offrir un café ☕</a>.",
+  "foot.credits": "Jouer depuis le navigateur est possible grâce à <a href='https://github.com/linckosz/moonlight-web' target='_blank' rel='noopener'>Moonlight-Web</a> de linckosz. Le streaming dans chaque utilisateur est assuré par Sunshine, et les clients par Moonlight.",
+  "foot.coffee": "☕ Offrez-moi un café"
 }

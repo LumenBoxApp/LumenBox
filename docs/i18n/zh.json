@@ -233,5 +233,8 @@
   "q11.q": "能用手机开关用户吗？",
   "q11.a": "可以，有两种方式。网页面板在手机浏览器中显示你的用户（需要密码），可在家或通过临时链接在外面启动、关闭或重启它们。Moonlight 中的“Wake PC”能启动已关闭的用户；如果你愿意，一段时间没人玩它会自动关闭。",
   "q12.q": "如何保护用户或把它迁移到另一台电脑？",
-  "q12.a": "用快照可以回到尝试某样东西之前用户的状态。备份会把用户保存到文件夹：普通备份只占用与你电脑基础镜像不同的部分，便携备份带着完整的 Windows（用密码加密），可在另一台电脑上恢复。"
+  "q12.a": "用快照可以回到尝试某样东西之前用户的状态。备份会把用户保存到文件夹：普通备份只占用与你电脑基础镜像不同的部分，便携备份带着完整的 Windows（用密码加密），可在另一台电脑上恢复。",
+  "dl.coffee": "LumenBox 免费且开源。如果它对你有用，可以<a href='https://buymeacoffee.com/mau8283' target='_blank' rel='noopener'>请我喝杯咖啡 ☕</a>。",
+  "foot.credits": "能在浏览器中游玩，要感谢 linckosz 的 <a href='https://github.com/linckosz/moonlight-web' target='_blank' rel='noopener'>Moonlight-Web</a>。每个用户内部的串流由 Sunshine 完成，客户端则是 Moonlight。",
+  "foot.coffee": "☕ 请我喝杯咖啡"
 }

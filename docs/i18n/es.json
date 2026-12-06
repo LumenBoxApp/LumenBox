@@ -233,5 +233,8 @@
   "q11.q": "¿Puedo encender y apagar usuarios desde el móvil?",
   "q11.a": "Sí, de dos formas. El panel web muestra tus usuarios en el navegador del móvil, con contraseña, para arrancarlos, apagarlos o reiniciarlos, en casa o desde fuera con un enlace temporal. Y «Despertar PC» en Moonlight arranca un usuario apagado; si quieres, se apaga solo cuando nadie ha jugado en un rato.",
   "q12.q": "¿Cómo protejo un usuario o lo paso a otro PC?",
-  "q12.a": "Con las instantáneas vuelves a como estaba un usuario antes de probar algo. Una copia de seguridad lo guarda en una carpeta: la normal solo ocupa lo que difiere de la base de tu PC, y la portátil lleva el Windows entero, cifrado con contraseña, para recuperarlo en otro PC."
+  "q12.a": "Con las instantáneas vuelves a como estaba un usuario antes de probar algo. Una copia de seguridad lo guarda en una carpeta: la normal solo ocupa lo que difiere de la base de tu PC, y la portátil lleva el Windows entero, cifrado con contraseña, para recuperarlo en otro PC.",
+  "dl.coffee": "LumenBox es gratuito y de código abierto. Si te resulta útil, puedes <a href='https://buymeacoffee.com/mau8283' target='_blank' rel='noopener'>invitarme a un café ☕</a>.",
+  "foot.credits": "Jugar desde el navegador es posible gracias a <a href='https://github.com/linckosz/moonlight-web' target='_blank' rel='noopener'>Moonlight-Web</a> de linckosz. El streaming dentro de cada usuario lo hace Sunshine, y los clientes son Moonlight.",
+  "foot.coffee": "☕ Invítame a un café"
 }
