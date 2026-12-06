@@ -57,5 +57,6 @@
   "Hide details": "隐藏详细信息",
   "This PC is the one running LumenBox: the invitation is for your friend’s PC.": "这台电脑就是运行 LumenBox 的电脑：邀请是给你朋友的电脑用的。",
   "To play on “{0}” from here, open Moonlight and add the address shown on its card in the LumenBox app. Nothing was changed on this PC.": "要在这里玩“{0}”，请打开 Moonlight 并添加 LumenBox 应用中它的卡片上显示的地址。这台电脑上没有做任何更改。",
-  "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "这台电脑上的 Cloudflare WARP 已关闭（它的服务被禁用），所以无法使用。请启用“Cloudflare WARP”服务，然后点击“重试”。"
+  "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "这台电脑上的 Cloudflare WARP 已关闭（它的服务被禁用），所以无法使用。请启用“Cloudflare WARP”服务，然后点击“重试”。",
+  "This installer deletes itself when you close this window: from now on, use that shortcut.": "关闭此窗口后，这个安装程序会自行删除：以后请使用那个快捷方式。"
 }

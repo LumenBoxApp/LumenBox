@@ -10,7 +10,9 @@
 //   3. installs Moonlight if missing (from its official GitHub),
 //   4. pairs Moonlight with the invitation PIN (the LumenBox service enters the same PIN in Sunshine),
 //   5. copies itself to %LOCALAPPDATA%\LumenBox (with the invitation in invitations\) and leaves a "Play on ..." shortcut
-//      on the desktop that opens it with --play "<invitation>".
+//      on the desktop (with Moonlight's icon) that opens it with --play "<invitation>",
+//   6. sets Moonlight up for the internet (10 Mbps, no V-Sync, system shortcuts captured in full screen) and, when its window
+//      is closed, the installed copy deletes the downloaded .exe and .lumenbox (--cleanup): only the shortcut is left.
 // With --play (not elevated): connects WARP, joins the group again with the current IP (in case it changed) and opens Moonlight.
 //
 // Compiled with the .NET Framework 4 csc (C# 5), which ships with Windows: see tools\Build-Installer.ps1.
@@ -82,6 +84,7 @@ namespace LumenBoxInvite
         static int Main(string[] args)
         {
             // --auto: starts by itself and closes when done (exit code 0 = ready). For unattended tests.
+            if (args.Length > 0 && args[0] == "--cleanup") return Cleanup(args);
             bool auto = Array.IndexOf(args, "--auto") >= 0;
             bool play = Array.IndexOf(args, "--play") >= 0;
             Application.EnableVisualStyles();
@@ -118,6 +121,56 @@ namespace LumenBoxInvite
             var form = new MainForm(inv, auto, play);
             Application.Run(form);
             return form.Succeeded ? 0 : 1;
+        }
+
+        /// <summary>The copy that the desktop shortcut opens (it stays: it reconnects before each session).</summary>
+        static string InstalledCopy()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"LumenBox\LumenBox Friend.exe");
+        }
+
+        /// <summary>
+        /// After a successful setup, the downloaded installer (this .exe and its .lumenbox) is no longer needed: only the shortcut on
+        /// the desktop is. A running .exe can't delete itself, so the installed copy does it once this one (and its
+        /// non-elevated parent) have closed.
+        /// </summary>
+        public static void StartCleanup(string invitePath)
+        {
+            try
+            {
+                string copy = InstalledCopy(), self = Application.ExecutablePath;
+                if (!File.Exists(copy) || string.Equals(Path.GetFullPath(copy), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase)) return;
+                string files = "\"" + self + "\"";
+                if (!string.IsNullOrEmpty(invitePath) && File.Exists(invitePath)) files += " \"" + invitePath + "\"";
+                Process.Start(new ProcessStartInfo(copy, "--cleanup " + files) { UseShellExecute = false, CreateNoWindow = true });
+            }
+            catch { }
+        }
+
+        /// <summary>--cleanup "file"...: deletes the installer's .exe and .lumenbox (never anything else) when they are no longer in use, and their folder if it ends up empty.</summary>
+        static int Cleanup(string[] args)
+        {
+            string keep = Path.GetDirectoryName(InstalledCopy());
+            var dirs = new List<string>();
+            for (int i = 1; i < args.Length; i++)
+            {
+                string f;
+                try { f = Path.GetFullPath(args[i]); } catch { continue; }
+                string ext = Path.GetExtension(f);
+                if (!ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) && !ext.Equals(Invite.Extension, StringComparison.OrdinalIgnoreCase)) continue;
+                if (f.StartsWith(keep + "\\", StringComparison.OrdinalIgnoreCase)) continue;   // the installed copy and its saved invitations stay
+                for (int t = 0; t < 120 && File.Exists(f); t++)   // up to a minute: the installer is still closing
+                {
+                    try { File.Delete(f); } catch { Thread.Sleep(500); }
+                }
+                string d = Path.GetDirectoryName(f);
+                if (!dirs.Contains(d)) dirs.Add(d);
+            }
+            foreach (string d in dirs)
+            {
+                try { if (Directory.Exists(d) && Directory.GetFileSystemEntries(d).Length == 0) Directory.Delete(d); } catch { }
+            }
+            return 0;
         }
 
         /// <summary>LumenBox itself is installed here (its service exists): this is the inviter's PC, not a friend's.</summary>
@@ -530,7 +583,7 @@ namespace LumenBoxInvite
                 foreach (var s in _steps) if (s.State == "run") { s.Angle = (s.Angle + 9) % 360; s.Invalidate(); }
             };
             _spin.Start();
-            FormClosed += delegate { _spin.Stop(); };
+            FormClosed += delegate { _spin.Stop(); if (Succeeded && !_auto && !_playMode) Program.StartCleanup(_inv.FilePath); };
 
             if (play) _go.Visible = false;
             if (_isHost)
@@ -680,7 +733,7 @@ namespace LumenBoxInvite
                 WaitReachable(); Step(1, "ok", null);
 
                 k = 2; Step(2, "run", null); SetStatus(L.T("Preparing Moonlight..."), Muted);
-                _moonlight = EnsureMoonlight(); Step(2, "ok", null);
+                _moonlight = EnsureMoonlight(); ConfigureMoonlight(); Step(2, "ok", null);
 
                 k = 3; Step(3, "run", null); SetStatus(L.T("Pairing Moonlight with “{0}” (up to 2 minutes)...", _inv.Machine), Muted);
                 Pair(); Step(3, "ok", null);
@@ -689,7 +742,8 @@ namespace LumenBoxInvite
                 HideWarpUi(true);   // in case the WARP app opened after installing
                 Succeeded = true;
                 Log("Done.");
-                SetStatus(L.T("Done! Click “Play”. You also have “Play on {0}” on your desktop.", _inv.Machine), Green);
+                SetStatus(L.T("Done! Click “Play”. You also have “Play on {0}” on your desktop.", _inv.Machine) + " " +
+                    L.T("This installer deletes itself when you close this window: from now on, use that shortcut."), Green);
                 Ui(delegate { _go.Visible = false; _play.Visible = true; _play.Enabled = true; _play.Focus(); });
             }
             catch (Exception ex)
@@ -957,6 +1011,28 @@ namespace LumenBoxInvite
             return exe;
         }
 
+        /// <summary>
+        /// Moonlight's settings for playing over the internet: 10 Mbps (and no automatic bitrate, which would raise it again when
+        /// the resolution changes), no V-Sync (less latency) and the system keyboard shortcuts (Alt+Tab, Windows key...) go to
+        /// the game in full screen. Moonlight keeps them in HKCU (QSettings: integers as DWORD, booleans as "true"/"false").
+        /// The friend can change them later in Moonlight; only this setup writes them.
+        /// </summary>
+        void ConfigureMoonlight()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Moonlight Game Streaming Project\Moonlight"))
+                {
+                    k.SetValue("bitrate", 10000, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("autoadjustbitrate", "false", Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("vsync", "false", Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("capturesyskeys", 1, Microsoft.Win32.RegistryValueKind.DWord);   // 0 never, 1 in full screen, 2 always
+                }
+                Log("Moonlight: 10 Mbps, V-Sync off, system keyboard shortcuts captured in full screen.");
+            }
+            catch (Exception ex) { Log("Could not set Moonlight's settings: " + ex.Message); }
+        }
+
         static string FindMoonlight()
         {
             foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
@@ -1134,6 +1210,7 @@ namespace LumenBoxInvite
                 st.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { target });
                 st.InvokeMember("Arguments", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { arguments });
                 st.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { L.T("Play on “{0}” from {1}", _inv.Machine, _inv.Owner) });
+                st.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { _moonlight + ",0" });   // Moonlight's icon
                 st.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
                 Log("Desktop shortcut: " + Path.GetFileName(lnk));
             }

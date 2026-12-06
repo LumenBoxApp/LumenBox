@@ -57,5 +57,6 @@
   "Hide details": "Ocultar detalhes",
   "This PC is the one running LumenBox: the invitation is for your friend’s PC.": "Este PC é o que tem o LumenBox: o convite é para o PC do seu amigo.",
   "To play on “{0}” from here, open Moonlight and add the address shown on its card in the LumenBox app. Nothing was changed on this PC.": "Para jogar em “{0}” daqui, abra o Moonlight e adicione o endereço que aparece no cartão dele no app LumenBox. Nada foi alterado neste PC.",
-  "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "O Cloudflare WARP está desligado neste PC (o serviço dele está desativado), então não posso usá-lo. Ative o serviço “Cloudflare WARP” e clique em “Tentar de novo”."
+  "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "O Cloudflare WARP está desligado neste PC (o serviço dele está desativado), então não posso usá-lo. Ative o serviço “Cloudflare WARP” e clique em “Tentar de novo”.",
+  "This installer deletes itself when you close this window: from now on, use that shortcut.": "Este instalador se apaga ao fechar esta janela: de agora em diante, use esse atalho."
 }
