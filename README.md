@@ -159,6 +159,15 @@ The third-party drivers and programs installed inside each user (`payload\`) are
 
 </details>
 
+## 🔏 Code signing policy
+
+The friend program (“LumenBox Friend.exe”) is built by [GitHub Actions](.github/workflows/friend.yml) straight from this repository's source, so anyone can check where it comes from. We have applied for free code signing from [SignPath Foundation](https://signpath.org); until it is approved, the .exe is not signed and SmartScreen warns the first time.
+
+- **Committers and reviewers:** [Mau8283](https://github.com/Mau8283)
+- **Approvers:** [Mau8283](https://github.com/Mau8283)
+
+**Privacy:** the friend program only connects to other systems to do what the person running it asked for: it joins the inviting PC's group through the LumenBox broker (a Cloudflare Worker), downloads and installs Cloudflare WARP (from Cloudflare) and Moonlight (the build linked under Credits, checked by its SHA-256), and pairs with the inviting PC. It sends no telemetry. The LumenBox app and service send no telemetry either: they only go online when you turn on “Play with friends” or the web panel's public link.
+
 ## 💜 Credits
 
 - [Moonlight-Web](https://github.com/linckosz/moonlight-web) by linckosz: the web panel that lets friends play from a browser without installing Moonlight.

@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
     Builds the LumenBox installer: out\LumenBox-Setup-<version>.exe
 
@@ -7,12 +7,14 @@
     1. Publishes the service and the app (self-contained: the target PC doesn't need to install .NET).
     2. Gathers the module, the users' payload (Sunshine, virtual display and audio, ViGEmBus) and cloudflared.
     3. Generates the wizard images from assets\logo.png.
+       -FriendExe uses an already signed friend program instead of compiling it.
     4. Compiles installer\LumenBox.iss with Inno Setup 6 (ISCC.exe).
-    No necesita administrador.
+    Does not need administrator rights.
 #>
 param(
     [string]$PayloadSource = 'D:\LumenBox\payload',
-    [string]$Iscc
+    [string]$Iscc,
+    [string]$FriendExe
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -28,7 +30,7 @@ if (-not $Iscc) {
 if (-not $Iscc) { throw 'Can''t find Inno Setup 6 (ISCC.exe).' }
 $version = ([xml](Get-Content (Join-Path $repo 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version | Select-Object -First 1
 
-# Payload obligatorio
+# Required payload
 $need = @('Sunshine-Windows-AMD64-installer.msi', 'VirtualDisplayDriver\MttVDD.inf')
 foreach ($n in $need) { if (-not (Test-Path (Join-Path $PayloadSource $n))) { throw "$n is missing in $PayloadSource." } }
 
@@ -45,30 +47,16 @@ foreach ($p in 'LumenBox.Service', 'LumenBox.App') {
     if ($LASTEXITCODE) { throw "Publishing $p failed." }
 }
 
-# Template of the friend invitation .exe (C# 5, with the .NET Framework csc that ships with Windows: works on any PC without installing anything).
-Write-Step 'Compiling the friend invitation program...'
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$inv = Join-Path $repo 'src\LumenBox.Invite'
-# Full version info (company, description, version): an .exe without it scores worse with antivirus software.
-$verInfo = Join-Path ([IO.Path]::GetTempPath()) 'LumenBoxInvite.Version.cs'
-@"
-[assembly: System.Reflection.AssemblyVersion("$version.0")]
-[assembly: System.Reflection.AssemblyFileVersion("$version.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("$version")]
-[assembly: System.Reflection.AssemblyDescription("LumenBox Friend: connects to a friend's PC to play with Moonlight")]
-[assembly: System.Reflection.AssemblyCompany("LumenBox")]
-[assembly: System.Reflection.AssemblyCopyright("Copyright (c) LumenBox. MIT")]
-"@ | Set-Content $verInfo -Encoding UTF8
-# Translations of the friend program (i18n\friend\<code>.json), as "friend.<code>.json" resources.
-$friendRes = @(Get-ChildItem (Join-Path $repo 'i18n\friend') -Filter *.json | ForEach-Object { "/resource:$($_.FullName),friend.$($_.Name)" })
-$friendRes += "/resource:$(Join-Path $repo 'assets\logo-128.png'),friend.logo.png"   # the logo in the window's header
-Push-Location ([IO.Path]::GetTempPath())   # csc looks for references in the current folder first
-try {
-    & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$(Join-Path $app 'LumenBoxInvite.exe')" `
-        "/win32icon:$(Join-Path $repo 'assets\LumenBox.ico')" "/win32manifest:$(Join-Path $inv 'invite.manifest')" `
-        /r:System.ServiceProcess.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll @friendRes (Join-Path $inv 'Invite.cs') $verInfo
-    if ($LASTEXITCODE) { throw 'Compiling the invitation program failed (LumenBoxInvite.exe).' }
-} finally { Pop-Location; Remove-Item $verInfo -ErrorAction SilentlyContinue }
+# The friend program. -FriendExe takes an already built (and signed) one, for example the artifact of the "Friend program" workflow.
+if ($FriendExe) {
+    Write-Step "Using the friend program $FriendExe..."
+    $sig = Get-AuthenticodeSignature $FriendExe
+    if ($sig.Status -ne 'Valid') { Write-Warning "The friend program is not signed ($($sig.Status))." }
+    Copy-Item $FriendExe (Join-Path $app 'LumenBoxInvite.exe')
+} else {
+    Write-Step 'Compiling the friend program...'
+    & (Join-Path $PSScriptRoot 'Build-Friend.ps1') -OutFile (Join-Path $app 'LumenBoxInvite.exe')
+}
 
 # WARP broker (deployed by tools\Deploy-Broker.ps1): with it, nobody needs a Cloudflare account.
 $brokerUrl = Join-Path $repo 'broker\url.txt'
