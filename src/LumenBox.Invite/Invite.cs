@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -95,7 +96,7 @@ namespace LumenBoxInvite
                 if (!auto && error != null) MessageBox.Show(error, "LumenBox", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 2;
             }
-            if (!play && !IsAdmin())
+            if (!play && !IsAdmin() && !IsLumenBoxHost())
             {
                 // Installing WARP and Moonlight needs administrator: it relaunches elevated (Windows asks once).
                 string again = (auto ? "--auto " : "") + "\"" + inv.FilePath + "\"";
@@ -117,6 +118,13 @@ namespace LumenBoxInvite
             var form = new MainForm(inv, auto, play);
             Application.Run(form);
             return form.Succeeded ? 0 : 1;
+        }
+
+        /// <summary>LumenBox itself is installed here (its service exists): this is the inviter's PC, not a friend's.</summary>
+        public static bool IsLumenBoxHost()
+        {
+            try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\LumenBox")) return k != null; }
+            catch { return false; }
         }
 
         static bool IsAdmin()
@@ -234,21 +242,224 @@ namespace LumenBoxInvite
         }
     }
 
+    // ---------- Drawing helpers ----------
+
+    static class Theme
+    {
+        public static readonly Color Bg = Color.FromArgb(9, 12, 22), Panel = Color.FromArgb(17, 22, 38), PanelHi = Color.FromArgb(24, 30, 50), Line = Color.FromArgb(38, 46, 74);
+        public static readonly Color Text1 = Color.FromArgb(234, 240, 255), Muted = Color.FromArgb(138, 147, 178), Faint = Color.FromArgb(90, 99, 132);
+        public static readonly Color Cyan = Color.FromArgb(30, 232, 255), Violet = Color.FromArgb(155, 77, 255), Blend = Color.FromArgb(108, 99, 255);
+        public static readonly Color Green = Color.FromArgb(46, 242, 184), Red = Color.FromArgb(255, 92, 122), Amber = Color.FromArgb(255, 181, 71);
+
+        public static GraphicsPath Round(RectangleF r, float radius)
+        {
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static Color Alpha(Color c, int a) { return Color.FromArgb(a, c.R, c.G, c.B); }
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
+
+        /// <summary>Dark scroll bars (the dark Explorer theme), so the details don't show a white bar.</summary>
+        public static void DarkScrollBars(Control c) { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } }
+
+        /// <summary>Dark title bar (Windows 10 20H1+) in the window's own color (Windows 11).</summary>
+        public static void DarkTitleBar(Form f)
+        {
+            try
+            {
+                int on = 1;
+                if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(f.Handle, 19, ref on, 4);
+                int caption = Bg.R | (Bg.G << 8) | (Bg.B << 16);
+                DwmSetWindowAttribute(f.Handle, 35, ref caption, 4);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Base for the painted controls: double-buffered, with the parent's background.</summary>
+    class Painted : Control
+    {
+        public Painted()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Bg;
+        }
+        protected float K { get { return DeviceDpi / 96f; } }
+    }
+
+    /// <summary>Rounded button: gradient (primary) or dark with a border.</summary>
+    sealed class RoundButton : Painted
+    {
+        public bool Primary;
+        bool _hover, _down;
+
+        public RoundButton()
+        {
+            SetStyle(ControlStyles.Selectable | ControlStyles.StandardClick, true);
+            Cursor = Cursors.Hand; TabStop = true;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty); base.OnKeyUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var path = Theme.Round(r, 10 * K))
+            {
+                int a = Enabled ? 255 : 90;
+                if (Primary)
+                    using (var b = new LinearGradientBrush(r, Theme.Alpha(Theme.Cyan, a), Theme.Alpha(Theme.Violet, a), LinearGradientMode.Horizontal))
+                        g.FillPath(b, path);
+                else
+                {
+                    using (var b = new SolidBrush(Theme.PanelHi)) g.FillPath(b, path);
+                    using (var p = new Pen(Focused ? Theme.Cyan : Theme.Line)) g.DrawPath(p, path);
+                }
+                if (Enabled && (_hover || _down))
+                    using (var b = new SolidBrush(Color.FromArgb(_down ? 40 : 22, 255, 255, 255))) g.FillPath(b, path);
+            }
+            Color fore = !Enabled ? Theme.Faint : Primary ? Color.FromArgb(4, 18, 26) : Theme.Text1;
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+    }
+
+    /// <summary>One step: a rounded card with a state indicator (waiting, running, done, failed).</summary>
+    sealed class StepRow : Painted
+    {
+        public string State = "wait";
+        public float Angle;
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.Bg);
+            float k = K;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            Color border = State == "run" ? Theme.Alpha(Theme.Cyan, 110) : State == "fail" ? Theme.Alpha(Theme.Red, 110) : Theme.Line;
+            using (var path = Theme.Round(r, 12 * k))
+            {
+                using (var b = new SolidBrush(State == "wait" ? Theme.Bg : Theme.Panel)) g.FillPath(b, path);
+                using (var p = new Pen(border)) g.DrawPath(p, path);
+            }
+            float d = 20 * k, x = 16 * k, y = (Height - d) / 2;
+            var c = new RectangleF(x, y, d, d);
+            if (State == "ok" || State == "fail")
+            {
+                using (var b = new SolidBrush(State == "ok" ? Theme.Green : Theme.Red)) g.FillEllipse(b, c);
+                using (var p = new Pen(Theme.Bg, 2.2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    if (State == "ok")
+                        g.DrawLines(p, new[] { new PointF(x + d * .28f, y + d * .52f), new PointF(x + d * .44f, y + d * .68f), new PointF(x + d * .74f, y + d * .36f) });
+                    else
+                    {
+                        g.DrawLine(p, x + d * .34f, y + d * .34f, x + d * .66f, y + d * .66f);
+                        g.DrawLine(p, x + d * .66f, y + d * .34f, x + d * .34f, y + d * .66f);
+                    }
+                }
+            }
+            else
+            {
+                using (var p = new Pen(State == "run" ? Theme.Alpha(Theme.Cyan, 50) : Theme.Line, 2.2f * k)) g.DrawEllipse(p, c);
+                if (State == "run")
+                    using (var p = new Pen(Theme.Cyan, 2.2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, c, Angle, 100);
+            }
+            var tr = new Rectangle((int)(x + d + 14 * k), 0, Width - (int)(x + d + 28 * k), Height);
+            TextRenderer.DrawText(g, Text, Font, tr, State == "wait" ? Theme.Muted : Theme.Text1,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    /// <summary>Message box inside the window: tinted with its color, hidden while empty.</summary>
+    sealed class StatusBox : Painted
+    {
+        public Color Tone = Theme.Muted;
+
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.Bg);
+            if (string.IsNullOrEmpty(Text)) return;
+            float k = K;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var path = Theme.Round(r, 12 * k))
+            {
+                using (var b = new SolidBrush(Theme.Alpha(Tone, 22))) g.FillPath(b, path);
+                using (var p = new Pen(Theme.Alpha(Tone, 80))) g.DrawPath(p, path);
+            }
+            var tr = Rectangle.Inflate(ClientRectangle, -(int)(14 * k), -(int)(8 * k));
+            TextRenderer.DrawText(g, Text, Font, tr, Tone, TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    /// <summary>Header: logo, title in the brand gradient and who invites.</summary>
+    sealed class Header : Painted
+    {
+        public string Title = "", Subtitle = "";
+        public Image Logo;
+        public Font TitleFont;
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Theme.Bg);
+            float k = K, logo = 52 * k, tx = 0;
+            if (Logo != null) { g.DrawImage(Logo, 0, 0, logo, logo); tx = logo + 16 * k; }
+            var size = g.MeasureString(Title, TitleFont);
+            var tr = new RectangleF(tx, -2 * k, Math.Max(1, size.Width), size.Height);
+            using (var b = new LinearGradientBrush(new RectangleF(tr.X, tr.Y, Math.Min(tr.Width, Width - tx) + 1, tr.Height), Theme.Cyan, Theme.Violet, LinearGradientMode.Horizontal))
+                g.DrawString(Title, TitleFont, b, tr.X, tr.Y);
+            TextRenderer.DrawText(g, Subtitle, Font, new Rectangle((int)tx, (int)(size.Height - 2 * k), Width - (int)tx, Height), Theme.Muted,
+                TextFormatFlags.WordBreak | TextFormatFlags.Top);
+        }
+    }
+
     sealed class MainForm : Form
     {
-        static readonly Color Bg = Color.FromArgb(7, 9, 18), Panel = Color.FromArgb(14, 18, 32), Line = Color.FromArgb(34, 42, 68);
-        static readonly Color Text1 = Color.FromArgb(234, 240, 255), Muted = Color.FromArgb(138, 147, 178);
-        static readonly Color Cyan = Color.FromArgb(30, 232, 255), Green = Color.FromArgb(46, 242, 184), Red = Color.FromArgb(255, 92, 122), Amber = Color.FromArgb(255, 181, 71);
+        static readonly Color Text1 = Theme.Text1, Muted = Theme.Muted, Cyan = Theme.Cyan, Green = Theme.Green, Red = Theme.Red, Amber = Theme.Amber;
 
         readonly Invite _inv;
-        readonly Label[] _icons = new Label[4];
-        readonly Label[] _texts = new Label[4];
-        readonly Label _status;
-        readonly Button _go, _play;
+        readonly Header _header;
+        readonly Label _intro;
+        readonly StepRow[] _steps = new StepRow[4];
+        readonly StatusBox _status;
+        readonly LinkLabel _details;
+        readonly Panel _logBox;
         readonly TextBox _log;
+        readonly RoundButton _go, _play, _close;
+        readonly System.Windows.Forms.Timer _spin = new System.Windows.Forms.Timer { Interval = 30 };
         readonly string _logFile = Path.Combine(Path.GetTempPath(), "LumenBox-Invite.log");
+        bool _detailsOpen;
         string _moonlight;
         readonly bool _auto, _playMode;
+        /// <summary>This PC runs LumenBox itself: the invitation is for another PC, so nothing is touched here.</summary>
+        readonly bool _isHost;
         public bool Succeeded { get; private set; }
 
         public MainForm(Invite inv, bool auto, bool play)
@@ -256,65 +467,120 @@ namespace LumenBoxInvite
             _inv = inv;
             _auto = auto;
             _playMode = play;
-            if (auto || play) Shown += delegate { Start(); };
+            _isHost = Program.IsLumenBoxHost();
+            if ((auto || play) && !_isHost) Shown += delegate { Start(); };
             Text = "LumenBox: " + L.T("play on “{0}”", inv.Machine);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            BackColor = Bg; ForeColor = Text1;
+            BackColor = Theme.Bg; ForeColor = Text1;
             Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
-            ClientSize = new Size(560, 520);
             StartPosition = FormStartPosition.CenterScreen;
+            HandleCreated += delegate { Theme.DarkTitleBar(this); };
 
-            var title = new Label { Text = L.T("Play on “{0}”", inv.Machine), Font = new Font("Segoe UI Semibold", 18f), ForeColor = Text1, AutoSize = true, Location = new Point(28, 22) };
-            var sub = new Label
+            Image logo = null;
+            try { using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("friend.logo.png")) if (s != null) logo = Image.FromStream(s); } catch { }
+            _header = new Header
             {
-                Text = L.T("{0} has invited you to their gaming PC.", inv.Owner) + "\n" + L.T("This installs Cloudflare WARP (only to reach that PC: the rest of your internet does not change) and Moonlight, and gets everything ready."),
-                ForeColor = Muted, Location = new Point(30, 66), Size = new Size(500, 64)
+                Logo = logo, Title = L.T("Play on “{0}”", inv.Machine), TitleFont = new Font("Segoe UI Semibold", 19f),
+                Subtitle = play ? L.T("Connecting to {0}’s PC...", inv.Owner) : L.T("{0} has invited you to their gaming PC.", inv.Owner)
             };
-            Controls.Add(title); Controls.Add(sub);
+            _intro = new Label
+            {
+                Text = L.T("This installs Cloudflare WARP (only to reach that PC: the rest of your internet does not change) and Moonlight, and gets everything ready."),
+                ForeColor = Muted, Visible = !play
+            };
+            Controls.Add(_header); Controls.Add(_intro);
 
-            if (play) sub.Text = L.T("Connecting to {0}’s PC...", inv.Owner);
             string[] steps = play
                 ? new[] { L.T("Secure connection (Cloudflare WARP)"), L.T("Join {0}’s network", inv.Owner), L.T("Reach {0}’s PC", inv.Owner), L.T("Open Moonlight") }
                 : new[] { L.T("Secure connection (Cloudflare WARP)"), L.T("Reach {0}’s PC", inv.Owner), "Moonlight", L.T("Pair") };
-            for (int k = 0; k < 4; k++)
-            {
-                int y = 146 + k * 40;
-                _icons[k] = new Label { Text = "○", ForeColor = Muted, Font = new Font("Segoe UI Symbol", 13f), Location = new Point(32, y - 2), Size = new Size(30, 30) };
-                _texts[k] = new Label { Text = steps[k], ForeColor = Muted, Location = new Point(66, y + 2), Size = new Size(460, 26) };
-                Controls.Add(_icons[k]); Controls.Add(_texts[k]);
-            }
-            _status = new Label { Text = "", ForeColor = Muted, Location = new Point(30, 312), Size = new Size(500, 44) };
+            for (int k = 0; k < 4; k++) { _steps[k] = new StepRow { Text = steps[k] }; Controls.Add(_steps[k]); }
+
+            _status = new StatusBox();
             Controls.Add(_status);
+
+            _details = new LinkLabel
+            {
+                Text = L.T("Show details"), AutoSize = true, LinkColor = Theme.Faint, ActiveLinkColor = Cyan, VisitedLinkColor = Theme.Faint,
+                LinkBehavior = LinkBehavior.HoverUnderline, Font = new Font("Segoe UI", 9f), TabStop = true
+            };
+            _details.LinkClicked += delegate { _detailsOpen = !_detailsOpen; _details.Text = L.T(_detailsOpen ? "Hide details" : "Show details"); DoLayout(); };
+            Controls.Add(_details);
 
             _log = new TextBox
             {
-                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Panel, ForeColor = Muted,
-                BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.5f), Location = new Point(30, 360), Size = new Size(500, 92)
+                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Panel, ForeColor = Muted,
+                BorderStyle = BorderStyle.None, Font = new Font("Consolas", 8.5f), Dock = DockStyle.Fill, TabStop = false, Cursor = Cursors.Arrow
             };
-            Controls.Add(_log);
+            _log.HandleCreated += delegate { Theme.DarkScrollBars(_log); };
+            _logBox = new Panel { BackColor = Theme.Panel, Visible = false };
+            _logBox.Controls.Add(_log);
+            Controls.Add(_logBox);
 
-            _go = MakeButton(L.T("Connect"), true); _go.Location = new Point(30, 466); _go.Click += delegate { Start(); };
-            _play = MakeButton(L.T("Play"), true); _play.Location = new Point(196, 466); _play.Enabled = false; _play.Visible = false;
+            _go = new RoundButton { Text = L.T("Connect"), Primary = true, Font = new Font("Segoe UI Semibold", 10f) };
+            _go.Click += delegate { Start(); };
+            _play = new RoundButton { Text = L.T("Play"), Primary = true, Font = new Font("Segoe UI Semibold", 10f), Visible = false, Enabled = false };
             _play.Click += delegate { Play(); };
-            var close = MakeButton(L.T("Close"), false); close.Location = new Point(430, 466); close.Width = 100; close.Click += delegate { Close(); };
-            Controls.Add(_go); Controls.Add(_play); Controls.Add(close);
+            _close = new RoundButton { Text = L.T("Close"), Font = new Font("Segoe UI Semibold", 10f) };
+            _close.Click += delegate { Close(); };
+            Controls.Add(_go); Controls.Add(_play); Controls.Add(_close);
+
+            _spin.Tick += delegate
+            {
+                foreach (var s in _steps) if (s.State == "run") { s.Angle = (s.Angle + 9) % 360; s.Invalidate(); }
+            };
+            _spin.Start();
+            FormClosed += delegate { _spin.Stop(); };
 
             if (play) _go.Visible = false;
-            else if (DateTime.UtcNow > inv.ExpiresUtc)
+            if (_isHost)
+            {
+                // The PC with LumenBox: WARP and the invitation are for the friend's PC. Here nothing is installed or changed.
+                _go.Visible = false;
+                SetStatus(L.T("This PC is the one running LumenBox: the invitation is for your friend’s PC.") + " " +
+                          L.T("To play on “{0}” from here, open Moonlight and add the address shown on its card in the LumenBox app. Nothing was changed on this PC.", inv.Machine), Amber);
+            }
+            else if (!play && DateTime.UtcNow > inv.ExpiresUtc)
                 SetStatus(L.T("This invitation expired on {0}. If you had already paired, it may still work; if not, ask for another one.", inv.ExpiresUtc.ToLocalTime().ToString("d", L.Culture)), Amber);
+            DoLayout();
         }
 
-        Button MakeButton(string text, bool primary)
+        int S(float v) { return (int)Math.Round(v * DeviceDpi / 96f); }
+
+        /// <summary>Places everything for the current DPI (the window is per-monitor aware) and the details being open or not.</summary>
+        void DoLayout()
         {
-            var b = new Button
+            int pad = S(28), w = S(520), y = S(24);
+            _header.SetBounds(pad, y, w, S(84)); y += S(84);
+            // (Visible of a child reads false until the window is shown: the layout uses its own state instead.)
+            _intro.Visible = !_playMode;
+            if (!_playMode)
             {
-                Text = text, Size = new Size(150, 38), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
-                BackColor = primary ? Color.FromArgb(108, 99, 255) : Panel, ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 10f)
-            };
-            b.FlatAppearance.BorderColor = primary ? Color.FromArgb(108, 99, 255) : Line;
-            return b;
+                var sz = TextRenderer.MeasureText(_intro.Text, _intro.Font, new Size(w, 0), TextFormatFlags.WordBreak);
+                _intro.SetBounds(pad, y, w, sz.Height + S(4)); y += sz.Height + S(16);
+            }
+            else y += S(8);
+            foreach (var s in _steps) { s.SetBounds(pad, y, w, S(46)); y += S(54); }
+            y += S(2);
+            bool hasStatus = !string.IsNullOrEmpty(_status.Text);
+            _status.Visible = hasStatus;
+            if (hasStatus)
+            {
+                var sz = TextRenderer.MeasureText(_status.Text, _status.Font, new Size(w - S(28), 0), TextFormatFlags.WordBreak);
+                int h = Math.Max(S(46), sz.Height + S(20));
+                _status.SetBounds(pad, y, w, h); y += h + S(10);
+            }
+            _details.Location = new Point(pad, y); y += S(28);
+            _logBox.Visible = _detailsOpen;
+            if (_detailsOpen) { _logBox.SetBounds(pad, y, w, S(120)); _logBox.Padding = new Padding(S(10)); y += S(132); }
+            y += S(6);
+            _go.SetBounds(pad, y, S(170), S(42));
+            _play.SetBounds(pad, y, S(170), S(42));
+            _close.SetBounds(pad + w - S(130), y, S(130), S(42));
+            ClientSize = new Size(pad * 2 + w, y + S(42) + S(24));
         }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); DoLayout(); }
 
         // ---------- UI (from any thread) ----------
 
@@ -324,14 +590,20 @@ namespace LumenBoxInvite
         {
             Ui(delegate
             {
-                _icons[k].Text = state == "run" ? "◔" : state == "ok" ? "✓" : state == "fail" ? "✗" : "○";
-                _icons[k].ForeColor = state == "run" ? Cyan : state == "ok" ? Green : state == "fail" ? Red : Muted;
-                _texts[k].ForeColor = state == "wait" ? Muted : Text1;
-                if (text != null) _texts[k].Text = text;
+                _steps[k].State = state;
+                if (text != null) _steps[k].Text = text;
+                _steps[k].Invalidate();
             });
         }
 
-        void SetStatus(string text, Color color) { Ui(delegate { _status.Text = text; _status.ForeColor = color; }); }
+        void SetStatus(string text, Color color)
+        {
+            Ui(delegate
+            {
+                _status.Tone = color; _status.Text = text; _status.Invalidate();
+                DoLayout();
+            });
+        }
 
         void Log(string text)
         {
@@ -340,7 +612,7 @@ namespace LumenBoxInvite
             Ui(delegate { _log.AppendText(line + Environment.NewLine); });
         }
 
-        // ---------- pasos ----------
+        // ---------- steps ----------
 
         void Start()
         {
@@ -418,7 +690,7 @@ namespace LumenBoxInvite
                 Succeeded = true;
                 Log("Done.");
                 SetStatus(L.T("Done! Click “Play”. You also have “Play on {0}” on your desktop.", _inv.Machine), Green);
-                Ui(delegate { _go.Visible = false; _play.Location = new Point(30, 466); _play.Visible = true; _play.Enabled = true; _play.Focus(); });
+                Ui(delegate { _go.Visible = false; _play.Visible = true; _play.Enabled = true; _play.Focus(); });
             }
             catch (Exception ex)
             {
@@ -448,6 +720,9 @@ namespace LumenBoxInvite
         {
             string cli = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Cloudflare\Cloudflare WARP\warp-cli.exe");
             string mdm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Cloudflare\mdm.xml");
+            if (Program.IsLumenBoxHost()) throw new Exception(L.T("This PC is the one running LumenBox: the invitation is for your friend’s PC."));
+            if (File.Exists(cli) && WarpServiceDisabled())
+                throw new Exception(L.T("Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”."));
             if (File.Exists(mdm))
             {
                 var m = Regex.Match(File.ReadAllText(mdm), "<key>organization</key>\\s*<string>([^<]*)</string>");
@@ -515,6 +790,17 @@ namespace LumenBoxInvite
                 if (t == 10 || t == 30) RunOutput(cli, "--accept-tos connect", 20);
             }
             throw new Exception(L.T("Cloudflare WARP does not manage to connect ({0}). Check your internet connection and click “Retry”.", Regex.Replace(st, "\\s+", " ").Trim()));
+        }
+
+        /// <summary>The CloudflareWARP service is disabled (start type 4): it can't be started, so nothing is changed.</summary>
+        static bool WarpServiceDisabled()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\CloudflareWARP"))
+                    return k != null && Convert.ToInt32(k.GetValue("Start", 2)) == 4;
+            }
+            catch { return false; }
         }
 
         // WARP without a window: its service (warp-svc) makes the connection; the tray app isn't needed and, since the

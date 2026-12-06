@@ -61,6 +61,7 @@ $verInfo = Join-Path ([IO.Path]::GetTempPath()) 'LumenBoxInvite.Version.cs'
 "@ | Set-Content $verInfo -Encoding UTF8
 # Translations of the friend program (i18n\friend\<code>.json), as "friend.<code>.json" resources.
 $friendRes = @(Get-ChildItem (Join-Path $repo 'i18n\friend') -Filter *.json | ForEach-Object { "/resource:$($_.FullName),friend.$($_.Name)" })
+$friendRes += "/resource:$(Join-Path $repo 'assets\logo-128.png'),friend.logo.png"   # the logo in the window's header
 Push-Location ([IO.Path]::GetTempPath())   # csc looks for references in the current folder first
 try {
     & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$(Join-Path $app 'LumenBoxInvite.exe')" `

@@ -51,5 +51,11 @@
   "There is no invitation ({0}) next to the program.": "No hay ninguna invitación ({0}) junto al programa.",
   "This installs Cloudflare WARP (only to reach that PC: the rest of your internet does not change) and Moonlight, and gets everything ready.": "Esto instala Cloudflare WARP (solo para llegar a ese PC: el resto de tu internet no cambia) y Moonlight, y lo deja todo listo.",
   "This invitation expired on {0}. If you had already paired, it may still work; if not, ask for another one.": "Esta invitación caducó el {0}. Si ya habías emparejado, puede que siga funcionando; si no, pide otra.",
-  "Your Cloudflare WARP is already set up for another organization (“{0}”).": "Tu Cloudflare WARP ya está configurado para otra organización («{0}»)."
+  "Your Cloudflare WARP is already set up for another organization (“{0}”).": "Tu Cloudflare WARP ya está configurado para otra organización («{0}»).",
+  "Play on “{0}”": "Jugar en «{0}»",
+  "Show details": "Ver detalles",
+  "Hide details": "Ocultar detalles",
+  "This PC is the one running LumenBox: the invitation is for your friend’s PC.": "Este PC es el que tiene LumenBox: la invitación es para el PC de tu amigo.",
+  "To play on “{0}” from here, open Moonlight and add the address shown on its card in the LumenBox app. Nothing was changed on this PC.": "Para jugar en «{0}» desde aquí, abre Moonlight y añade la dirección que aparece en su tarjeta de la app LumenBox. No se ha cambiado nada en este PC.",
+  "Cloudflare WARP is turned off on this PC (its service is disabled), so I can’t use it. Turn on the “Cloudflare WARP” service and click “Retry”.": "Cloudflare WARP está desactivado en este PC (su servicio está deshabilitado), así que no puedo usarlo. Activa el servicio «Cloudflare WARP» y pulsa «Reintentar»."
 }

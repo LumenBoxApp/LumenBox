@@ -220,8 +220,15 @@
         </DockPanel>
 
         <!-- Cards -->
-        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="-14,-10,-16,0">
-            <StackPanel Margin="14,12,16,0">
+        <!-- Starts below the button row (with a gap) and fades the cards out at the top edge, so they don't scroll tight under the buttons -->
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="-14,0,-16,0">
+            <ScrollViewer.OpacityMask>
+                <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0,16">
+                    <GradientStop Color="Transparent" Offset="0"/>
+                    <GradientStop Color="Black" Offset="1"/>
+                </LinearGradientBrush>
+            </ScrollViewer.OpacityMask>
+            <StackPanel Margin="14,14,16,16">
                 <!-- First time: prepare the PC (Windows base image from an ISO) -->
                 <Border x:Name="SetupBox" Visibility="Collapsed" CornerRadius="14" Padding="24,20" Background="{StaticResource Panel}"
                         BorderBrush="{StaticResource Line}" BorderThickness="1" HorizontalAlignment="Left" MaxWidth="720" Margin="0,0,0,14">
