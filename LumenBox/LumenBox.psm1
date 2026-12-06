@@ -517,7 +517,17 @@ function Initialize-LbLiteNetwork {
             })
         })
     }
-    [LbHcn]::CreateNetwork([guid]::NewGuid(), (ConvertTo-LbJson $settings)) | ConvertFrom-Json
+    try {
+        [LbHcn]::CreateNetwork([guid]::NewGuid(), (ConvertTo-LbJson $settings)) | ConvertFrom-Json
+    } catch {
+        # Two users starting at the same time race to create it: if the other one won, use its network.
+        for ($i = 0; $i -lt 10; $i++) {
+            $net = Get-LbLiteNetwork
+            if ($net) { return $net }
+            Start-Sleep -Milliseconds 500
+        }
+        throw
+    }
 }
 
 function Get-LbLiteEndpoint {

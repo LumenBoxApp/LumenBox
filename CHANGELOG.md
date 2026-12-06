@@ -1,5 +1,9 @@
 # LumenBox changelog
 
+## Unreleased
+
+- Fixed: starting two users at the same time right after Windows starts could fail on one of them ("a network with this name already exists"), because both tried to create the users' network.
+
 ## 1.0.0 (2026-12-06)
 
 First release. Installer: `LumenBox-Setup-1.0.0.exe`.
