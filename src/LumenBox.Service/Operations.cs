@@ -79,7 +79,7 @@ sealed class Operations(Settings settings)
     public string? TryStart(string name, string kind, IReadOnlyList<string>? extraArgs = null) => TryStart(name, kind, extraArgs, out _);
 
     /// <summary>Same, but gives the task to whoever wants to wait for the result (pairing).</summary>
-    public string? TryStart(string name, string kind, IReadOnlyList<string>? extraArgs, out Task<OperationResult>? task)
+    public string? TryStart(string name, string kind, IReadOnlyList<string>? extraArgs, out Task<OperationResult>? task, IReadOnlyDictionary<string, string>? env = null)
     {
         task = null;
         if (_blocked.TryGetValue(name, out var why) && kind is not (OperationKinds.Stop or OperationKinds.Kill))
@@ -113,7 +113,7 @@ sealed class Operations(Settings settings)
         if (kind == OperationKinds.Create) try { File.Delete(Path.Combine(logDir, "disk.json")); } catch { }
         var cts = new CancellationTokenSource();
         _cancel[key] = cts;
-        var t = Task.Run(() => RunAsync(name, key, info, extraArgs ?? [], cts.Token));
+        var t = Task.Run(() => RunAsync(name, key, info, extraArgs ?? [], env, cts.Token));
         _tasks[key] = t;
         task = t;
         return null;
@@ -137,16 +137,28 @@ sealed class Operations(Settings settings)
         OperationKinds.Update => "update",
         OperationKinds.Remote => "turn on playing from outside",
         OperationKinds.RemoteOff => "turn off playing from outside",
+        OperationKinds.Snapshot => "take a snapshot",
+        OperationKinds.SnapshotRestore => "go back to a snapshot",
+        OperationKinds.SnapshotDelete => "delete a snapshot",
+        OperationKinds.Template => "save it as a template",
+        OperationKinds.TemplateDelete => "delete a template",
+        OperationKinds.Backup => "back it up",
+        OperationKinds.Limits => "change the limits",
+        OperationKinds.Library => "change the game library",
+        OperationKinds.LibraryCreate => "create the game library",
+        OperationKinds.LibraryDelete => "delete the game library",
+        OperationKinds.LibraryEdit => "edit the game library",
+        OperationKinds.LibraryDone => "finish editing the game library",
         _ => kind,
     };
 
     public string LogDir(string name) => Path.Combine(settings.StorageRoot, "logs", name);
 
-    private async Task<OperationResult> RunAsync(string name, string key, OperationInfo info, IReadOnlyList<string> extraArgs, CancellationToken cancel)
+    private async Task<OperationResult> RunAsync(string name, string key, OperationInfo info, IReadOnlyList<string> extraArgs, IReadOnlyDictionary<string, string>? env, CancellationToken cancel)
     {
         Log.Info($"Starting '{Describe(info.Kind)}' on '{name}' (log: {info.LogPath}).");
         OperationResult result;
-        try { result = await RunScriptAsync(name, info, extraArgs, cancel); }
+        try { result = await RunScriptAsync(name, info, extraArgs, env, cancel); }
         catch (Exception ex)
         {
             result = new OperationResult { Kind = info.Kind, Ok = false, Message = "Internal service error: " + ex.Message, LogPath = info.LogPath, FinishedUtc = DateTime.UtcNow };
@@ -175,7 +187,7 @@ sealed class Operations(Settings settings)
         return result;
     }
 
-    private async Task<OperationResult> RunScriptAsync(string name, OperationInfo info, IReadOnlyList<string> extraArgs, CancellationToken cancel)
+    private async Task<OperationResult> RunScriptAsync(string name, OperationInfo info, IReadOnlyList<string> extraArgs, IReadOnlyDictionary<string, string>? env, CancellationToken cancel)
     {
         var script = Path.Combine(settings.ScriptsDir, "ops.ps1");
         var psi = new ProcessStartInfo
@@ -193,6 +205,8 @@ sealed class Operations(Settings settings)
                                   "-Module", settings.ModulePath, "-Op", info.Kind, "-Name", name })
             psi.ArgumentList.Add(a);
         foreach (var a in extraArgs) psi.ArgumentList.Add(a);
+        // Secrets (the backup password) go in the environment, never on the command line or in the log.
+        if (env is not null) foreach (var (k, v) in env) psi.Environment[k] = v;
 
         string? resultLine = null;
         var gate = new object();

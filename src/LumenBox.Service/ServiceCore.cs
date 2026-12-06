@@ -8,7 +8,7 @@ using LumenBox.Core;
 namespace LumenBox.Service;
 
 /// <summary>What the service does: listens on the pipe, gives the real state and launches actions.</summary>
-sealed class ServiceCore(Settings settings)
+sealed partial class ServiceCore(Settings settings)
 {
     private readonly Operations _ops = new(settings);
     private readonly ResourceProbe _probe = new();
@@ -25,6 +25,7 @@ sealed class ServiceCore(Settings settings)
         var security = BuildPipeSecurity();
         var poller = Task.Run(() => DiskPollerAsync(ct));
         var pairer = Task.Run(() => new InvitePairer(settings).RunAsync(ct));
+        StartFeatures(ct);
         _ = Task.Run(async () =>
         {
             try { await Power.AutoStartAsync(null, ct); }
@@ -170,6 +171,7 @@ sealed class ServiceCore(Settings settings)
                 {
                     TrySetAutoStart(name!, false);
                     try { _auto.SetDisplayName(name!, null); } catch (Exception ex) { Log.Warn($"I couldn't remove the name of '{name}': {ex.Message}"); }
+                    try { _auto.SetOnDemand(name!, null); } catch { }
                 }
                 return error is null ? PipeResponse.Done($"Deleting '{name}'.") : PipeResponse.Fail(error);
             }
@@ -285,7 +287,7 @@ sealed class ServiceCore(Settings settings)
                 return PipeResponse.Done($"Cloudflare WARP configured (organization {org}).");
             }
             default:
-                return PipeResponse.Fail($"Unknown command: '{req.Cmd}'.");
+                return await DispatchFeaturesAsync(req) ?? PipeResponse.Fail($"Unknown command: '{req.Cmd}'.");
         }
     }
 
@@ -535,6 +537,16 @@ sealed class ServiceCore(Settings settings)
         if (cpu is < MinCpu or > MaxCpu) return PipeResponse.Fail($"CPUs have to be between {MinCpu} and {MaxCpu}.");
         if (InstanceStore.LoadAll(settings.StorageRoot).Any(d => d.Name == name) || Directory.Exists(Path.Combine(settings.StorageRoot, "instances", name!)))
             return PipeResponse.Fail($"A user called '{name}' already exists.");
+        // A copy (of a template, another user or a backup) keeps the RAM, CPUs and disk of what it comes from.
+        var (fromArgs, fromEnv, fromError, from) = CreateSource(req);
+        if (fromError is not null) return PipeResponse.Fail(fromError);
+        if (from is not null)
+        {
+            var e = _ops.TryStart(name!, OperationKinds.Create, [.. fromArgs!, "-CacheDir", _ops.LogDir(name!)], out _, fromEnv);
+            if (e is null && _auto.Contains(name!)) TrySetAutoStart(name!, false);
+            if (e is null) try { _auto.SetOnDemand(name!, null); } catch { }
+            return e is null ? PipeResponse.Done($"Creating '{name}' from {from}. It takes a few minutes.") : PipeResponse.Fail(e);
+        }
         int disk = req.DiskGB ?? 0;
         if (disk != 0 && disk is < MinDiskGB or > MaxDiskGB) return PipeResponse.Fail($"The disk has to be between {MinDiskGB} and {MaxDiskGB} GB.");
         if (disk != 0 && DriveFreeGB() is double free && disk - ZygoteUsedEstimateGB > free)
@@ -543,6 +555,7 @@ sealed class ServiceCore(Settings settings)
             ["-MemoryGB", mem.ToString(), "-Cpu", cpu.ToString(), "-DiskGB", disk.ToString(), "-CacheDir", _ops.LogDir(name!)]);
         // A new user with the name of a deleted one doesn't inherit its "Start with Windows".
         if (error is null && _auto.Contains(name!)) TrySetAutoStart(name!, false);
+        if (error is null) try { _auto.SetOnDemand(name!, null); } catch { }
         return error is null ? PipeResponse.Done($"Creating '{name}'. The first start takes about 4-5 minutes.") : PipeResponse.Fail(error);
     }
 
@@ -597,6 +610,8 @@ sealed class ServiceCore(Settings settings)
         var tasks = defs.Select(BuildStatusAsync).ToArray();
         var list = (await Task.WhenAll(tasks)).ToList();
         var auto = _auto.Load().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var onDemand = _auto.OnDemand();
+        foreach (var s in list) if (defs.FirstOrDefault(d => d.Name == s.Name) is { Error: null } d) FillFeatures(s, d, onDemand);
         foreach (var s in list) s.AutoStart = auto.Contains(s.Name);
 
         // CPU and GPU of the running ones, all in one sample.
@@ -640,6 +655,7 @@ sealed class ServiceCore(Settings settings)
                 result.ZygoteFileGB = Math.Round(Directory.EnumerateFiles(z, "*.vhdx").Sum(f => new FileInfo(f).Length) / 1073741824.0, 1);
         }
         catch { }
+        FillListFeatures(result, defs);
         return result;
     }
 
@@ -732,7 +748,7 @@ sealed class ServiceCore(Settings settings)
         try
         {
             using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\nvlddmkm");
-            var image = k?.GetValue("ImagePath") as string;   // \SystemRoot\System32\DriverStore\FileRepository\<carpeta>\nvlddmkm.sys
+            var image = k?.GetValue("ImagePath") as string;   // \SystemRoot\System32\DriverStore\FileRepository\<folder>\nvlddmkm.sys
             var m = image is null ? null : System.Text.RegularExpressions.Regex.Match(image, @"FileRepository\\([^\\]+)\\", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (m is { Success: true }) dir = m.Groups[1].Value;
         }

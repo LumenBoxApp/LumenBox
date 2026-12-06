@@ -206,6 +206,7 @@ public partial class MainWindow : Window
     private void Apply(ListResult list)
     {
         UpdateWeb(list);
+        UpdateWebPanelDot(list);
         var names = list.Instances.Select(i => i.Name).ToHashSet();
         for (int i = _cards.Count - 1; i >= 0; i--)
             if (!names.Contains(_cards[i].Name)) _cards.RemoveAt(i);
@@ -532,11 +533,6 @@ public partial class MainWindow : Window
 
     // ── Create and delete ──
 
-    private async void NewUser_Click(object sender, RoutedEventArgs e)
-    {
-        var w = new CreateWindow(_cards.Select(c => c.Name).ToList(), _lastList?.StorageFreeGB, _lastList?.StorageDrive) { Owner = this };
-        if (w.ShowDialog() == true) await RefreshAsync();
-    }
 
     private async void Rename_Click(object sender, RoutedEventArgs e)
     {

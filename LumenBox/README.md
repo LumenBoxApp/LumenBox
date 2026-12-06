@@ -92,7 +92,32 @@ Install-LumenBoxAudio -Name player2            # gives sound to a running user (
 Set-LumenBoxWarp -FromFile token.json          # Cloudflare Zero Trust organization and service token (once)
 Enable-LumenBoxRemote -Name player2            # installs WARP inside the user to play from outside
 Disable-LumenBoxRemote -Name player2           # removes it
+
+# Snapshots, templates, copies and backups (lightweight VMs, with the user off)
+New-LumenBoxSnapshot -Name player2 -Label 'Before the mods'
+Get-LumenBoxSnapshot -Name player2
+Restore-LumenBoxSnapshot -Name player2 -Id 20261206-175103 -SaveCurrent
+Remove-LumenBoxSnapshot -Name player2 -Id 20261206-175103
+New-LumenBoxTemplate -Name player2 -Template games -Label 'Games'
+New-LumenBox -Name player4 -Template games     # also -CloneFrom player2, or -BackupPath <folder>
+Backup-LumenBox -Name player2 -Path E:\Backups # -Portable -Password (Read-Host -AsSecureString) for another PC
+
+# Shared game library (G: in the users that have it)
+New-LumenBoxLibrary -SizeGB 1024
+Set-LumenBoxLibrary -Name player2 -Enabled $true
+Enter-LumenBoxLibraryEdit -Name player2        # starts it with the library writable; install games on G:
+Exit-LumenBoxLibraryEdit                       # with that user off again
+
+Set-LumenBoxLimits -Name player2 -CpuLimit 50 -CpuPriority Low
 ```
+
+How the copies work:
+- Each user's disk is a chain of differencing VHDX files on top of the Zygote. A snapshot freezes the current layer and puts a new one on top, so it is instant.
+- A template, a copy and a normal backup merge the chain into one differencing disk of the Zygote (only what differs from it). Users made from a template sit on top of the template's disk, so it can't be deleted while they exist.
+- A portable backup is the whole disk merged, plus its passwords encrypted with the backup password (AES-256, key from PBKDF2-SHA256). A normal one can only be restored on the PC that has the same Zygote.
+- On its first start, a copy takes its own identity (computer name, network, Sunshine certificate and pairings, WARP) and restarts once.
+
+The shared game library is one VHDX (`library\library.vhdx`). Every user that has it gets its own differencing disk on top (game updates and saves go there), so the users don't get in each other's way. “Install games” starts one user with the library itself writable, and the others can't start with it until “Finish editing”. After an edit, each user's own layer is made again from the new library.
 
 `Enter-LumenBox` and `Invoke-LumenBoxCommand` reach a classic VM through PowerShell Direct. They reach a lightweight VM through WinRM over HTTPS (port 5986) on its internal IP: PowerShell Direct only sees Hyper-V Manager VMs. The guest only accepts WinRM from the host, and that port is not forwarded outside.
 
@@ -178,6 +203,15 @@ For a base port **P**, Sunshine uses these ports (the first user uses base 42989
 
 The web UI is only forwarded to the host, not to the rest of the network.
 
+The service also listens on the PC itself:
+
+| Use | Protocol | Ports | Firewall rule |
+|---|---|---|---|
+| Wake-on-LAN from Moonlight (“Wake PC”) | UDP | 9, 47009 | “LumenBox Wake-on-LAN”, local subnet only |
+| Web panel (when it is on) | TCP | 47200 (it can be changed) | “LumenBox web panel”, local subnet only |
+
+The web panel's public link is a Cloudflare quick tunnel opened by the app towards `localhost`, so it needs no open port. The panel's password is stored as PBKDF2-SHA256 in `webpanel.json`, and after 5 wrong attempts in 5 minutes it makes that address wait.
+
 When picking ports, these are avoided:
 - the host's own Sunshine (47989),
 - ports already used by another program,
@@ -215,7 +249,8 @@ When picking ports, these are avoided:
     - All the memory its Windows has touched since it started, cache included, keeps taking host RAM even if it frees it later. It is recovered with `Optimize-LumenBoxMemory` or by turning the VM off. While playing, it can go up to `MemoryGB`.
     - It is not reserved: it is virtual memory of the `vmmem` process. If the host runs short of RAM, Windows can page it like any program's memory.
     - `Optimize-LumenBoxMemory` empties the file cache of the Windows inside, so it is better used when nobody is playing on that user.
-  - **GPU.** There is no fixed split: several users at once share the GPU like several programs on the host.
+  - **GPU.** There is no fixed split: several users at once share the GPU like several programs on the host. That is also why the GPU can't be limited per user (only the CPU, with “CPU limit and priority”).
+  - **Who is playing.** It comes from Sunshine inside the user (app, resolution, FPS and since when). Sunshine doesn't say the client's IP or its ping, so they aren't shown. “Disconnect” restarts that user's Sunshine.
   - **Shutting the PC down.** HCS only keeps the VM while it is on: when the PC boots they do not come back by themselves (the LumenBox service starts the ones marked “Start with Windows”). The service shuts them down in Preshutdown before Windows shuts down.
 
 ## If something fails

@@ -2,6 +2,7 @@
 // It only works when asked for an image:
 //   GET /shot?w=384  -> JPEG of the primary display, scaled to that width (64-1280). X-Uptime and X-Desktop headers.
 //   GET /            -> "LumenShot <seconds running>".
+//   GET /status      -> JSON: whether someone is playing through Sunshine (since when, app, resolution, fps) and game mode.
 //   POST /input      -> App rescue mode: mouse and keyboard inside the VM, without Sunshine. Only the system capturer.
 //                       X-Key header with the key in C:\LumenBox\rescue.key (without that file, nothing is accepted).
 //                       Body: one command per line, ASCII only:
@@ -128,6 +129,7 @@ static class LumenShot
         }
         if (!created) return;
         SetProcessDPIAware();
+        if (_systemCapture) new Thread(GameModeLoop) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
         Serve();
         GC.KeepAlive(mutex);
     }
@@ -289,13 +291,18 @@ static class LumenShot
         string path = parts.Length > 1 ? parts[1] : "/";
         if (parts[0] == "POST" && path.StartsWith("/input"))
         {
-            if (length < 0 || length > 65536) { Write(s, "413 Payload Too Large", "text/plain", Encoding.ASCII.GetBytes("demasiado"), null); return false; }
+            if (length < 0 || length > 65536) { Write(s, "413 Payload Too Large", "text/plain", Encoding.ASCII.GetBytes("too large"), null); return false; }
             var buf = new char[length];
             int got = 0, n;
             while (got < length && (n = reader.Read(buf, got, length - got)) > 0) got += n;
             string status, text;
             DoInput(key, new string(buf, 0, got), out status, out text);
             Write(s, status, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(text), null);
+            return false;
+        }
+        if (path.StartsWith("/status"))
+        {
+            Write(s, "200 OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(StatusJson()), null);
             return false;
         }
         if (path.StartsWith("/shot"))
@@ -326,6 +333,140 @@ static class LumenShot
             Write(s, "200 OK", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("LumenShot " + Uptime() + (_systemCapture ? " system" : " user") + " input"), null);
         }
         return true;
+    }
+
+    // ---- Who is playing (from Sunshine's log) and game mode ----
+
+    sealed class StreamInfo
+    {
+        public bool Playing;
+        public DateTime Since;
+        public string App, Resolution;
+        public int Fps;
+    }
+
+    static string FindSunshineLog()
+    {
+        foreach (string dir in new[] { @"C:\Program Files\Sunshine\config", @"C:\Program Files\LizardByte\Sunshine\config" })
+        {
+            string f = Path.Combine(dir, "sunshine.log");
+            if (File.Exists(f)) return f;
+        }
+        return null;
+    }
+
+    // Reads the end of the log of the running Sunshine: "New streaming session started", "CLIENT CONNECTED",
+    // "CLIENT DISCONNECTED", "Executing [app]", and the mode it set on the display.
+    static StreamInfo ReadStream()
+    {
+        var r = new StreamInfo();
+        string log = FindSunshineLog();
+        if (log == null) return r;
+        string text;
+        try
+        {
+            using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                long start = Math.Max(0, fs.Length - 512 * 1024);
+                fs.Seek(start, SeekOrigin.Begin);
+                text = new StreamReader(fs, Encoding.UTF8).ReadToEnd();
+            }
+        }
+        catch { return r; }
+        foreach (string raw in text.Split('\n'))
+        {
+            string line = raw.TrimEnd('\r');
+            DateTime when = DateTime.MinValue;
+            bool dated = line.Length > 25 && line[0] == '[' &&
+                DateTime.TryParse(line.Substring(1, 23), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out when);
+            if (!dated) continue;
+            if (line.Contains("CLIENT CONNECTED") || line.Contains("New streaming session started"))
+            {
+                if (!r.Playing) { r.Playing = true; r.Since = when; }
+            }
+            else if (line.Contains("CLIENT DISCONNECTED") || line.Contains("active sessions: 0]"))
+            {
+                r.Playing = false; r.Resolution = null; r.Fps = 0;
+            }
+            int a = line.IndexOf("Executing [");
+            if (a >= 0) { int b = line.IndexOf(']', a + 11); if (b > a) r.App = line.Substring(a + 11, b - a - 11); }
+            if (!r.Playing) continue;
+            a = line.IndexOf("Desktop resolution [");
+            if (a >= 0) { int b = line.IndexOf(']', a + 20); if (b > a) r.Resolution = line.Substring(a + 20, b - a - 20); }
+            a = line.IndexOf(" exactly ");
+            if (a >= 0)
+            {
+                int b = line.IndexOf(" fps", a);
+                double fps;
+                if (b > a && double.TryParse(line.Substring(a + 9, b - a - 9), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out fps))
+                    r.Fps = (int)Math.Round(fps);
+            }
+        }
+        return r;
+    }
+
+    static string Js(string v) { return v == null ? "null" : "\"" + v.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+
+    static string StatusJson()
+    {
+        StreamInfo st = ReadStream();
+        return "{\"playing\":" + (st.Playing ? "true" : "false") +
+               ",\"since\":" + (st.Playing ? Js(st.Since.ToUniversalTime().ToString("o")) : "null") +
+               ",\"app\":" + Js(st.App) +
+               ",\"resolution\":" + Js(st.Playing ? st.Resolution : null) +
+               ",\"fps\":" + (st.Playing && st.Fps > 0 ? st.Fps.ToString() : "null") +
+               ",\"gameMode\":" + (File.Exists(GameModeFile) ? "true" : "false") + "}";
+    }
+
+    // Game mode: while someone plays, Windows Update is paused (no downloads or restarts in the middle of a game),
+    // and the pause is removed when the game ends. Only the pause LumenBox set: one the user set by hand is left alone.
+    static readonly string GameModeFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gamemode.on");
+    const string WuKey = @"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
+    static readonly string[] WuStart = { "PauseUpdatesStartTime", "PauseFeatureUpdatesStartTime", "PauseQualityUpdatesStartTime" };
+    static readonly string[] WuEnd = { "PauseUpdatesExpiryTime", "PauseFeatureUpdatesEndTime", "PauseQualityUpdatesEndTime" };
+
+    static void GameModeLoop()
+    {
+        while (true)
+        {
+            try
+            {
+                bool playing = ReadStream().Playing;
+                bool on = File.Exists(GameModeFile);
+                if (playing)
+                {
+                    // Renewed while the game lasts: if the VM goes off in the middle, the pause runs out by itself in 4 hours.
+                    using (var k = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(WuKey))
+                    {
+                        string now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), end = DateTime.UtcNow.AddHours(4).ToString("yyyy-MM-ddTHH:mm:ssZ");
+                        if (!on)
+                        {
+                            object manual = k.GetValue("PauseUpdatesExpiryTime");
+                            DateTime until;
+                            if (manual != null && DateTime.TryParse(manual.ToString(), out until) && until.ToUniversalTime() > DateTime.UtcNow.AddHours(4)) { Thread.Sleep(30000); continue; }
+                            foreach (string n in WuStart) k.SetValue(n, now);
+                        }
+                        foreach (string n in WuEnd) k.SetValue(n, end);
+                    }
+                    if (!on) File.WriteAllText(GameModeFile, DateTime.UtcNow.ToString("o"));
+                }
+                else if (on)
+                {
+                    using (var k = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(WuKey))
+                        foreach (string n in WuStart.Concat2(WuEnd)) k.DeleteValue(n, false);
+                    File.Delete(GameModeFile);
+                }
+            }
+            catch { }
+            Thread.Sleep(30000);
+        }
+    }
+
+    static string[] Concat2(this string[] a, string[] b)
+    {
+        var r = new string[a.Length + b.Length];
+        a.CopyTo(r, 0); b.CopyTo(r, a.Length);
+        return r;
     }
 
     // ---- Rescue mode: mouse and keyboard ----

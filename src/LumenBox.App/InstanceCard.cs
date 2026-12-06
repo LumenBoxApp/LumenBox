@@ -21,7 +21,7 @@ public sealed class InstanceCard : INotifyPropertyChanged
 
     public InstanceCard(string name) { Name = name; }
 
-    /// <summary>Nombre interno (carpeta, VM, comandos); no cambia.</summary>
+    /// <summary>Internal name (folder, VM, commands); it doesn't change.</summary>
     public string Name { get; }
     /// <summary>The visible name: the one the user gave it or, if none, the internal one.</summary>
     public string Title => string.IsNullOrWhiteSpace(_s?.DisplayName) ? Name : _s!.DisplayName!;
@@ -179,7 +179,7 @@ public sealed class InstanceCard : INotifyPropertyChanged
         var s = _s;
         if (s is null) { Raise(); return; }
 
-        // Estado
+        // State
         if (s.Error is not null) { SetState(L.T("not available"), RedC); StateDetail = s.Error; }
         else if (s.Operation is { } op)
         {
@@ -200,6 +200,15 @@ public sealed class InstanceCard : INotifyPropertyChanged
                 OperationKinds.Update => L.T("Updating…"),
                 OperationKinds.Remote => L.T("Installing WARP…"),
                 OperationKinds.RemoteOff => L.T("Removing WARP…"),
+                OperationKinds.Snapshot => L.T("Taking a snapshot…"),
+                OperationKinds.SnapshotRestore => L.T("Going back to a snapshot…"),
+                OperationKinds.SnapshotDelete => L.T("Deleting a snapshot…"),
+                OperationKinds.Template => L.T("Saving the template…"),
+                OperationKinds.Backup => L.T("Backing up…"),
+                OperationKinds.Limits => L.T("Changing limits…"),
+                OperationKinds.Library => L.T("Changing the library…"),
+                OperationKinds.LibraryEdit => L.T("Starting to edit the library…"),
+                OperationKinds.LibraryDone => L.T("Finishing the library edit…"),
                 _ => L.T("In progress…"),
             };
             SetState($"{label} {secs / 60}:{secs % 60:00}", AmberC);
@@ -224,7 +233,7 @@ public sealed class InstanceCard : INotifyPropertyChanged
         var kind = s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase) ? L.T("Light VM") : s.Backend;
         SubtitleText = s.MemoryGB is int g ? L.T("{0}  ·  {1} GB RAM", kind, g) : kind;
 
-        // Red
+        // Network
         AddressText = s.Ip is null ? L.T("not available") : s.Ip;
         if (s.Port is int mp && _hosts.Count > 0)
         {
@@ -332,8 +341,62 @@ public sealed class InstanceCard : INotifyPropertyChanged
             _ => "",
         };
         WebHostText = _webOn && s.Ip is not null && s.Port is int wp ? L.T("MoonlightWeb: add it as host {0}:{1}", s.Ip, wp) : "";
+        RecomputeExtras(s);
         RecomputeThumb();
         Raise();
+    }
+
+
+    // ── Who plays, idle shutdown, and what else it has (library, template, limits...) ──
+
+    /// <summary>"Playing · 1920x1080 · 60 fps · Desktop · since 21:04", or idle info; empty if off.</summary>
+    public string PlayingText { get; private set; } = "";
+    public Visibility PlayingVisibility => PlayingText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsPlaying => _s?.Stream is not null;
+    public Brush PlayingBrush => IsPlaying ? B(CyanC, 255) : Muted;
+    public Visibility KickVisibility => IsPlaying ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>Disconnect whoever plays (restarts its Sunshine).</summary>
+    public bool CanKick { get; private set; }
+    /// <summary>Small line with the extras: library, template, CPU limit, on demand, snapshots.</summary>
+    public string ExtrasText { get; private set; } = "";
+    public Visibility ExtrasVisibility => ExtrasText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>The "More" menu (snapshots, copies, backups, limits, library, usage, on demand).</summary>
+    public bool CanMore { get; private set; }
+    /// <summary>Changes that need no action in progress (snapshots, backups, limits...).</summary>
+    public bool CanChange { get; private set; }
+
+    private void RecomputeExtras(InstanceStatus s)
+    {
+        bool hcs = s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase);
+        CanMore = s.Error is null && !s.Placeholder && hcs && !_sending;
+        CanChange = CanMore && s.Operation is null && s.State is VmStates.Running or VmStates.Off;
+        CanKick = s.Stream is not null && s.Operation is null && !_sending;
+
+        if (s.State != VmStates.Running || s.Error is not null) PlayingText = "";
+        else if (s.Stream is { } st)
+        {
+            var bits = new List<string> { L.T("Playing") };
+            if (!string.IsNullOrEmpty(st.Resolution)) bits.Add(st.Resolution!);
+            if (st.Fps is int fps) bits.Add($"{fps} fps");
+            if (!string.IsNullOrEmpty(st.App)) bits.Add(st.App!);
+            if (st.SinceUtc is DateTime since) bits.Add(L.T("since {0}", since.ToLocalTime().ToString("HH:mm", Ui)));
+            PlayingText = string.Join("  ·  ", bits);
+        }
+        else if (s.IdleStopUtc is DateTime stop)
+            PlayingText = L.T("Nobody is playing  ·  shuts down at {0} if it stays like this", stop.ToLocalTime().ToString("HH:mm", Ui));
+        else PlayingText = s.Sunshine == SunshineStates.Listening ? L.T("Nobody is playing") : "";
+
+        var extras = new List<string>();
+        if (s.GameMode) extras.Add(L.T("Game mode"));
+        if (s.Library) extras.Add(L.T("Game library"));
+        if (s.Template is { Length: > 0 } t) extras.Add(L.T("Template: {0}", t));
+        if (s.CpuLimit < 100) extras.Add(L.T("CPU max. {0} %", s.CpuLimit));
+        if (s.CpuPriority == "Low") extras.Add(L.T("Low priority"));
+        else if (s.CpuPriority == "High") extras.Add(L.T("High priority"));
+        if (s.OnDemand) extras.Add(L.T("Starts on demand"));
+        if (s.IdleMinutes > 0) extras.Add(L.T("Shuts down after {0} min idle", s.IdleMinutes));
+        if (s.SnapshotCount > 0) extras.Add(s.SnapshotCount == 1 ? L.T("1 snapshot") : L.T("{0} snapshots", s.SnapshotCount));
+        ExtrasText = string.Join("  ·  ", extras);
     }
 
     // ── Thumbnail of its screen (LumenShot inside the guest) ──

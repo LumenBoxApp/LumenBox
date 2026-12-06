@@ -37,26 +37,33 @@ public static class L
     public static void Set(string? code)
     {
         Current = Normalize(code);
-        Culture = Current switch
-        {
-            "es" => CultureInfo.GetCultureInfo("es-ES"),
-            "pt" => CultureInfo.GetCultureInfo("pt-BR"),
-            "fr" => CultureInfo.GetCultureInfo("fr-FR"),
-            "de" => CultureInfo.GetCultureInfo("de-DE"),
-            "ru" => CultureInfo.GetCultureInfo("ru-RU"),
-            "zh" => CultureInfo.GetCultureInfo("zh-CN"),
-            _ => CultureInfo.GetCultureInfo("en-US"),
-        };
+        Culture = CultureOf(Current);
         _map = Current == "en" ? new(StringComparer.Ordinal) : Load(Current);
+        _patterns = Patterns(_map);
+    }
+
+    public static CultureInfo CultureOf(string code) => code switch
+    {
+        "es" => CultureInfo.GetCultureInfo("es-ES"),
+        "pt" => CultureInfo.GetCultureInfo("pt-BR"),
+        "fr" => CultureInfo.GetCultureInfo("fr-FR"),
+        "de" => CultureInfo.GetCultureInfo("de-DE"),
+        "ru" => CultureInfo.GetCultureInfo("ru-RU"),
+        "zh" => CultureInfo.GetCultureInfo("zh-CN"),
+        _ => CultureInfo.GetCultureInfo("en-US"),
+    };
+
+    /// <summary>The keys with placeholders as regular expressions, longer first (the most specific pattern wins).</summary>
+    internal static List<(Regex Re, string Value)> Patterns(Dictionary<string, string> map)
+    {
         var patterns = new List<(Regex, string)>();
-        foreach (var (k, v) in _map)
+        foreach (var (k, v) in map)
         {
             if (!k.Contains('{')) continue;
-            var rx = "^" + Regex.Replace(Regex.Escape(k), @"\\\{(\d+)(?::[^}]*)?}", m => $"(?<p{m.Groups[1].Value}>.+?)") + "$";
+            var rx = "^" + Regex.Replace(Regex.Escape(k), @"\\{(\d+)(?::[^}]*)?}", m => $"(?<p{m.Groups[1].Value}>.+?)") + "$";
             try { patterns.Add((new Regex(rx, RegexOptions.Singleline | RegexOptions.CultureInvariant), v)); } catch (ArgumentException) { }
         }
-        // Longer keys first: the most specific pattern wins.
-        _patterns = patterns.OrderByDescending(p => p.Item1.ToString().Length).ToList();
+        return patterns.OrderByDescending(p => p.Item1.ToString().Length).ToList();
     }
 
     /// <summary>The JSON catalog of a language (embedded resource LumenBox.Core.i18n.&lt;code&gt;.json).</summary>
@@ -87,24 +94,56 @@ public static class L
     /// Translates a message that arrived already written (from the service or the module): exact match, then keys with
     /// placeholders, then line by line. Whatever has no translation stays as it is (English).
     /// </summary>
-    public static string Translate(string? message)
+    public static string Translate(string? message) => Translate(message, Current, _map, _patterns);
+
+    internal static string Translate(string? message, string code, Dictionary<string, string> map, List<(Regex Re, string Value)> patterns)
     {
-        if (string.IsNullOrEmpty(message) || Current == "en") return message ?? "";
-        if (_map.TryGetValue(message, out var t)) return t;
+        if (string.IsNullOrEmpty(message) || code == "en") return message ?? "";
+        if (map.TryGetValue(message, out var t)) return t;
         var trimmed = message.Trim();
-        if (trimmed != message && _map.TryGetValue(trimmed, out t)) return t;
-        foreach (var (re, v) in _patterns)
+        if (trimmed != message && map.TryGetValue(trimmed, out t)) return t;
+        foreach (var (re, v) in patterns)
         {
             var m = re.Match(message);
             if (!m.Success) continue;
             return Regex.Replace(v, @"\{(\d+)(?::[^}]*)?}", p =>
             {
                 var g = m.Groups["p" + p.Groups[1].Value];
-                return g.Success ? Translate(g.Value) : p.Value;
+                return g.Success ? Translate(g.Value, code, map, patterns) : p.Value;
             });
         }
         if (message.Contains('\n'))
-            return string.Join('\n', message.Split('\n').Select(line => line.Length == 0 ? line : Translate(line)));
+            return string.Join('\n', message.Split('\n').Select(line => line.Length == 0 ? line : Translate(line, code, map, patterns)));
         return message;
     }
+}
+
+/// <summary>
+/// One language's catalog, independent of the app's language: the service uses it to answer the web panel in the
+/// language of each browser.
+/// </summary>
+public sealed class Catalog
+{
+    private readonly Dictionary<string, string> _map;
+    private readonly List<(Regex Re, string Value)> _patterns = [];
+    public string Code { get; }
+    public CultureInfo Culture { get; }
+
+    public Catalog(string? code)
+    {
+        Code = L.Normalize(code);
+        Culture = L.CultureOf(Code);
+        _map = Code == "en" ? new(StringComparer.Ordinal) : L.Load(Code);
+        _patterns = L.Patterns(_map);
+    }
+
+    public string T(string en) => _map.TryGetValue(en, out var t) ? t : en;
+
+    public string T(string en, params object?[] args)
+    {
+        try { return string.Format(Culture, T(en), args); }
+        catch (FormatException) { return string.Format(Culture, en, args); }
+    }
+
+    public string Translate(string? message) => L.Translate(message, Code, _map, _patterns);
 }

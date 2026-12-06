@@ -180,8 +180,10 @@ try {
             }
             if (Get-Service $serviceName -ErrorAction SilentlyContinue) { Write-Step 'Removing the service...'; & sc.exe delete $serviceName | Out-Null }
             Remove-LbPreshutdownOrder
+            # Firewall rules the service creates (Wake-on-LAN listener and web panel).
+            foreach ($rule in 'LumenBox Wake-on-LAN', 'LumenBox web panel') { & netsh.exe advfirewall firewall delete rule name="$rule" | Out-Null }
             if (Test-Path $dataDir) { Remove-Item $dataDir -Recurse -Force -ErrorAction SilentlyContinue }
-            Write-Step 'Desinstalado.'
+            Write-Step 'Uninstalled.'
             exit 0
         }
     }

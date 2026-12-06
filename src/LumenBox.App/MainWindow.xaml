@@ -14,10 +14,10 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Cabecera -->
+        <!-- Header -->
         <DockPanel Grid.Row="0" Margin="0,0,0,22">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- Servicio: estado + encender / apagar / reiniciar -->
+                <!-- Service: state + start / stop / restart -->
                 <Border x:Name="ServicePill" CornerRadius="14" Padding="14,4,4,4" Background="{StaticResource Panel}"
                         BorderBrush="{StaticResource Line}" BorderThickness="1" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
@@ -95,7 +95,7 @@
             </DockPanel>
         </DockPanel>
 
-        <!-- Resumen -->
+        <!-- Summary -->
         <UniformGrid Grid.Row="1" Rows="1" Columns="5" Margin="0,0,-12,22">
             <UniformGrid.Resources>
                 <Style x:Key="Tile" TargetType="Border">
@@ -191,10 +191,27 @@
                     <TextBlock Text="{l:T 'New user'}" Foreground="White"/>
                 </StackPanel>
             </Button>
+            <Button x:Name="WebPanelButton" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="0,0,8,0" Padding="12,7"
+                    Click="WebPanel_Click" AutomationProperties.Name="{l:T 'Web panel'}"
+                    ToolTip="{l:T 'Start, shut down and see the users from your phone’s browser, at home or from outside'}">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse x:Name="WebPanelDot" Width="7" Height="7" Fill="#5A6384" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="&#xE8EA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                    <TextBlock Text="{l:T 'Web panel'}"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="LibraryButton" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="0,0,8,0" Padding="12,7"
+                    Click="Library_Click" AutomationProperties.Name="{l:T 'Library and templates'}"
+                    ToolTip="{l:T 'Shared game library and templates to create users from'}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Violet}" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                    <TextBlock Text="{l:T 'Library and templates'}"/>
+                </StackPanel>
+            </Button>
             <TextBlock Text="{l:T 'Users'}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
 
-        <!-- Tarjetas -->
+        <!-- Cards -->
         <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Margin="-14,-10,-16,0">
             <StackPanel Margin="14,12,16,0">
                 <!-- First time: prepare the PC (Windows base image from an ISO) -->
@@ -257,6 +274,9 @@
                                         <StackPanel Margin="22,20,22,20">
                                             <!-- Card header -->
                                             <DockPanel Margin="0,0,0,16">
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE712;" FontSize="14" Margin="6,0,0,0"
+                                                        ToolTip="{l:T 'More: snapshots, copies, backups, limits, game library, usage…'}" AutomationProperties.Name="{l:T 'More'}"
+                                                        IsEnabled="{Binding CanMore}" Tag="{Binding}" Click="More_Click" VerticalAlignment="Center"/>
                                                 <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74D;" FontSize="13" Margin="6,0,-6,0"
                                                         Foreground="#FF8FA3" ToolTip="{l:T 'Delete this user and all its data'}" AutomationProperties.Name="{l:T 'Delete user'}"
                                                         IsEnabled="{Binding CanDelete}" Tag="{Binding}" Click="Delete_Click" VerticalAlignment="Center"/>
@@ -285,6 +305,7 @@
                                                     </StackPanel>
                                                     <TextBlock Text="{Binding InternalNameText}" Visibility="{Binding InternalNameVisibility}" FontSize="11" Foreground="{StaticResource Muted}"/>
                                                     <TextBlock Text="{Binding SubtitleText}" FontSize="11.5" Foreground="{StaticResource Muted}"/>
+                                                    <TextBlock Text="{Binding ExtrasText}" Visibility="{Binding ExtrasVisibility}" FontSize="11" Foreground="{StaticResource Cyan}" Opacity="0.85" TextWrapping="Wrap" MaxWidth="250"/>
                                                 </StackPanel>
                                             </DockPanel>
 
@@ -303,6 +324,22 @@
                                                     </Border>
                                                 </Grid>
                                             </Border>
+
+                                            <!-- Who is playing (or when it shuts down for being idle) -->
+                                            <DockPanel Margin="0,-6,0,12" Visibility="{Binding PlayingVisibility}">
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Margin="8,-5,-8,-5" Padding="8,4"
+                                                        Visibility="{Binding KickVisibility}" IsEnabled="{Binding CanKick}" Tag="{Binding}" Click="Kick_Click"
+                                                        AutomationProperties.Name="{l:T 'Disconnect'}"
+                                                        ToolTip="{l:T 'Cuts off whoever is playing now (restarts its Sunshine). They can connect again from Moonlight.'}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="&#xE8D8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="#FF8FA3" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                                                        <TextBlock Text="{l:T 'Disconnect'}" FontSize="11.5" Foreground="#FF8FA3"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <TextBlock Text="&#xE7FC;" DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="{Binding PlayingBrush}"
+                                                           VerticalAlignment="Center" Margin="0,1,8,0"/>
+                                                <TextBlock Text="{Binding PlayingText}" Foreground="{Binding PlayingBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                            </DockPanel>
 
                                             <!-- Address for Moonlight -->
                                             <Border CornerRadius="12" Padding="14,10" Background="{StaticResource PanelHi}" Margin="0,0,0,14">
@@ -329,7 +366,7 @@
                                                 </DockPanel>
                                             </Border>
 
-                                            <!-- Datos -->
+                                            <!-- Data -->
                                             <Grid Margin="0,0,0,12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition/>
@@ -385,7 +422,7 @@
                                             </DockPanel>
                                             <ProgressBar Style="{StaticResource Meter}" Value="{Binding GpuFraction, Mode=OneWay}" Margin="0,0,0,10"/>
 
-                                            <!-- Disco -->
+                                            <!-- Disk -->
                                             <DockPanel Margin="0,0,0,6">
                                                 <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Margin="8,-5,-8,-5" Padding="8,4"
                                                         IsEnabled="{Binding CanResize}" Tag="{Binding}" Click="Resize_Click"
@@ -458,7 +495,7 @@
                                                 </DockPanel>
                                             </Border>
 
-                                            <!-- Acciones -->
+                                            <!-- Actions -->
                                             <UniformGrid Rows="1" Columns="4" Margin="0,16,-6,0">
                                                 <UniformGrid.Resources>
                                                     <Style TargetType="Button" BasedOn="{StaticResource BaseButton}">

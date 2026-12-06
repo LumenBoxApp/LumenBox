@@ -6,9 +6,21 @@
 #>
 param(
     [Parameter(Mandatory)][string]$Module,
-    [Parameter(Mandatory)][ValidateSet('start', 'stop', 'restart', 'pair', 'create', 'delete', 'resize', 'port', 'optimize', 'kill', 'resources', 'rescue', 'prepare', 'update', 'remote', 'remote-off')][string]$Op,
-    # '@setup' = prepare the PC (Op prepare), which belongs to no user.
-    [Parameter(Mandatory)][ValidatePattern('^(@setup|[a-z][a-z0-9-]{1,10})$')][string]$Name,
+    [Parameter(Mandatory)][ValidateSet('start', 'stop', 'restart', 'pair', 'create', 'delete', 'resize', 'port', 'optimize', 'kill', 'resources', 'rescue', 'prepare', 'update', 'remote', 'remote-off',
+        'snapshot', 'snapshot-restore', 'snapshot-delete', 'template', 'template-delete', 'backup', 'library', 'library-create', 'library-delete', 'library-edit', 'library-done', 'limits')][string]$Op,
+    # '@setup' = prepare the PC (Op prepare), '@library' = the game library and '@templates' = templates: they belong to no user.
+    [Parameter(Mandatory)][ValidatePattern('^(@setup|@library|@templates|[a-z][a-z0-9-]{1,10})$')][string]$Name,
+    [string]$Label,                             # snapshot and template: name to show
+    [ValidatePattern('^$|^\d{8}-\d{6}$')][string]$SnapshotId = '',   # snapshot-restore and snapshot-delete
+    [switch]$SaveCurrent,                       # snapshot-restore: take a snapshot of the current state first
+    [ValidatePattern('^$|^[a-z][a-z0-9-]{1,20}$')][string]$Template = '',   # create from a template; template and template-delete
+    [ValidatePattern('^$|^[a-z][a-z0-9-]{1,10}$')][string]$CloneFrom = '',  # create as a copy of another user
+    [string]$BackupPath,                        # create from a backup folder; backup: folder to save it in
+    [switch]$Portable,                          # backup: the whole Windows, with a password (in the LB_BACKUP_PASSWORD variable)
+    [ValidateSet('', 'on', 'off')][string]$Enabled = '',   # library: give it or take it away
+    [ValidateRange(0, 8192)][int]$SizeGB = 0,   # library-create
+    [ValidateRange(0, 100)][int]$CpuLimit = 0,  # limits
+    [ValidateSet('', 'Low', 'Normal', 'High')][string]$CpuPriority = '',     # limits
     [string]$IsoPath,                           # prepare: Windows 11 ISO
     [ValidatePattern('^$|^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{8}$')][string]$InputLocale = '',   # prepare: keyboard of the app's user
     [string]$Pin,                       # pair: 4-digit PIN Moonlight shows
@@ -109,9 +121,13 @@ function Invoke-StartAndWait($info, [string]$OkMessage) {
                 $x = Read-LbInstance $n
                 $t = Get-LbRemoteTarget $x
                 try {
-                    [bool](Invoke-Command @t -Credential (Get-LbCredentialObject $x) -ErrorAction Stop -ScriptBlock {
+                    $s = Invoke-Command @t -Credential (Get-LbCredentialObject $x) -ErrorAction Stop -ScriptBlock {
+                        # A copy of another user still has the original's computer name until it restarts once.
+                        $cfg = Get-Content C:\LumenBox\instance.json -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+                        if ($cfg.ComputerName -and $env:COMPUTERNAME -ne $cfg.ComputerName) { return 'taking its new identity (it restarts once)' }
                         [bool](Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 })
-                    })
+                    }
+                    $s
                 } catch { 'ERR: ' + (Get-LbErrorText $_) }
             } $Name
             if ($r -eq $true) { $phase = 'done'; break }
@@ -161,9 +177,25 @@ try {
     $m = Import-Module $Module -Force -DisableNameChecking -PassThru
     $noSecrets = "This process ($([Security.Principal.WindowsIdentity]::GetCurrent().Name)) can't read the passwords of '$Name': they are encrypted only for the Windows user that created it. They have to be migrated to the machine format."
 
-    if ($Op -notin 'create', 'prepare') {
+    if ($Op -notin 'create', 'prepare' -and $Name -notlike '@*') {
         $info = Get-Info
         Write-Line 'INFO' "State before: $($info.State)."
+    }
+    $backupPassword = $null
+    if ($env:LB_BACKUP_PASSWORD) {
+        $backupPassword = ConvertTo-SecureString $env:LB_BACKUP_PASSWORD -AsPlainText -Force
+        $env:LB_BACKUP_PASSWORD = $null
+    }
+
+    # Runs a module command that changes the disk with the user off: if it is on, it shuts down cleanly, does it and starts again.
+    # $Do returns the success message; if it throws, the error goes to the result.
+    function Invoke-OffChange([string]$What, [scriptblock]$Do, [string]$FailPrefix) {
+        $wasOn = $info.State -ne 'Off'
+        if ($stop = Stop-ForChange $info $What) { Write-Result $false $stop; return }
+        $failed = $null; $msg = $null
+        try { $msg = & $Do } catch { $failed = Get-InnerMessage $_; Write-Line 'ERROR' $failed }
+        if ($failed) { $msg = "${FailPrefix}: $failed" }
+        Complete-Change $wasOn $failed $msg
     }
 
     switch ($Op) {
@@ -189,7 +221,20 @@ try {
         }
         'create' {
             $diskTxt = if ($DiskGB) { "$DiskGB GB of disk" } else { 'the Zygote disk' }
-            Write-Line 'INFO' "Creating '$Name' with $MemoryGB GB of RAM, $Cpu CPUs and $diskTxt..."
+            $from = @{}
+            if ($Template) { $from.Template = $Template; Write-Line 'INFO' "Creating '$Name' from the template '$Template'..." }
+            elseif ($CloneFrom) { $from.CloneFrom = $CloneFrom; Write-Line 'INFO' "Creating '$Name' as a copy of '$CloneFrom'..." }
+            elseif ($BackupPath) { $from.BackupPath = $BackupPath; $from.BackupPassword = $backupPassword; Write-Line 'INFO' "Restoring the backup $BackupPath as '$Name'..." }
+            else { Write-Line 'INFO' "Creating '$Name' with $MemoryGB GB of RAM, $Cpu CPUs and $diskTxt..." }
+            if ($from.Count) {
+                # A copy keeps the RAM, CPUs and disk of what it comes from.
+                New-LumenBox -Name $Name @from *>&1 | ForEach-Object { Write-Record $_ }
+                Write-Line 'INFO' 'First start: it takes its own identity (network, name, Sunshine) and restarts once (2-3 minutes).'
+                $r = Invoke-StartAndWait (Get-Info) "Created and ready for Moonlight. Pair your Moonlight with the 'Pair Moonlight' button."
+                if (-not $r[0]) { $r[1] = "Created, but the first start didn't finish well: $($r[1])" }
+                Write-Result $r[0] $r[1]
+                break
+            }
             New-LumenBox -Name $Name -MemoryGB $MemoryGB -Cpu $Cpu -DiskGB $DiskGB *>&1 | ForEach-Object { Write-Record $_ }
             Write-Line 'INFO' 'First start: installs Sunshine, the virtual display and audio (about 4-5 minutes).'
             $r = Invoke-StartAndWait (Get-Info) "Created and ready for Moonlight. Pair your Moonlight with the 'Pair Moonlight' button."
@@ -345,11 +390,96 @@ try {
             if (Test-Path $dir) { Write-Result $false "It could not be fully deleted: the folder $dir is left." }
             else { Write-Result $true "'$Name' deleted with all its data." }
         }
+        'snapshot' {
+            Invoke-OffChange 'take a snapshot' {
+                New-LumenBoxSnapshot -Name $Name -Label $Label *>&1 | ForEach-Object { if ($_ -is [string]) { } else { Write-Record $_ } }
+                "Snapshot '$(if ($Label) { $Label } else { 'no name' })' saved."
+            } 'The snapshot was not taken'
+        }
+        'snapshot-restore' {
+            Invoke-OffChange 'go back to the snapshot' {
+                Restore-LumenBoxSnapshot -Name $Name -Id $SnapshotId -SaveCurrent:$SaveCurrent *>&1 | ForEach-Object { if ($_ -is [string]) { } else { Write-Record $_ } }
+                'Back to the snapshot.'
+            } 'It could not go back to the snapshot'
+        }
+        'snapshot-delete' {
+            Invoke-OffChange 'delete the snapshot' {
+                Remove-LumenBoxSnapshot -Name $Name -Id $SnapshotId *>&1 | ForEach-Object { Write-Record $_ }
+                'Snapshot deleted.'
+            } 'The snapshot was not deleted'
+        }
+        'template' {
+            Invoke-OffChange 'save it as a template' {
+                New-LumenBoxTemplate -Name $Name -Template $Template -Label $Label *>&1 | ForEach-Object { Write-Record $_ }
+                "Template '$(if ($Label) { $Label } else { $Template })' saved: you can create new users from it."
+            } 'The template was not saved'
+        }
+        'template-delete' {
+            try {
+                Remove-LumenBoxTemplate -Template $Template *>&1 | ForEach-Object { Write-Record $_ }
+                Write-Result $true "Template '$Template' deleted."
+            } catch { Write-Result $false "The template was not deleted: $(Get-InnerMessage $_)" }
+        }
+        'backup' {
+            Invoke-OffChange 'back it up' {
+                $dest = $null
+                $b = @{ Name = $Name; Path = $BackupPath }
+                if ($Portable) { $b.Portable = $true; $b.Password = $backupPassword }
+                Backup-LumenBox @b *>&1 | ForEach-Object { if ($_ -is [string]) { $dest = $_ } else { Write-Record $_ } }
+                "Backup saved in $dest."
+            } 'The backup was not made'
+        }
+        'limits' {
+            try {
+                $now = $null
+                Set-LumenBoxLimits -Name $Name -CpuLimit $(if ($CpuLimit) { $CpuLimit } else { 100 }) -CpuPriority $(if ($CpuPriority) { $CpuPriority } else { 'Normal' }) *>&1 |
+                    ForEach-Object { if ($_ -is [bool]) { $now = $_ } else { Write-Record $_ } }
+                $when = if ($info.State -ne 'Running' -or $now) { '' } else { ' They apply at its next start.' }
+                Write-Result $true "Limits saved: $(if ($CpuLimit) { $CpuLimit } else { 100 }) % of CPU, priority $(if ($CpuPriority) { $CpuPriority } else { 'Normal' }).$when"
+            } catch { Write-Result $false "The limits were not saved: $(Get-InnerMessage $_)" }
+        }
+        'library' {
+            try {
+                Set-LumenBoxLibrary -Name $Name -Enabled ($Enabled -eq 'on') *>&1 | ForEach-Object { Write-Record $_ }
+                $when = if ($info.State -eq 'Running') { ' It applies at its next start.' } else { '' }
+                Write-Result $true "$(if ($Enabled -eq 'on') { 'It has the game library (G:).' } else { 'It no longer has the game library.' })$when"
+            } catch { Write-Result $false (Get-InnerMessage $_) }
+        }
+        'library-edit' {
+            try {
+                if ($info.State -ne 'Off') { Write-Result $false "Shut '$Name' down first."; break }
+                Enter-LumenBoxLibraryEdit -Name $Name *>&1 | ForEach-Object { Write-Record $_ }
+                $r = Invoke-StartAndWait (Get-Info) 'Editing the game library: install or update the games on G: and then use “Finish editing the library”.'
+                Write-Result $r[0] $r[1]
+            } catch { Write-Result $false (Get-InnerMessage $_) }
+        }
+        'library-done' {
+            # Name is the editing user: it shuts down cleanly and the new library goes to everyone.
+            if ($info.State -ne 'Off') {
+                if ($stop = Stop-ForChange $info 'finish editing the library') { Write-Result $false $stop; break }
+            }
+            try {
+                Exit-LumenBoxLibraryEdit *>&1 | ForEach-Object { Write-Record $_ }
+                Write-Result $true 'Library edit finished: every user with the library gets the new games at its next start.'
+            } catch { Write-Result $false (Get-InnerMessage $_) }
+        }
+        'library-create' {
+            try {
+                New-LumenBoxLibrary -SizeGB $(if ($SizeGB) { $SizeGB } else { 1024 }) *>&1 | ForEach-Object { Write-Record $_ }
+                Write-Result $true 'Game library created. Give it to the users and add games with “Install games in the library”.'
+            } catch { Write-Result $false "The library was not created: $(Get-InnerMessage $_)" }
+        }
+        'library-delete' {
+            try {
+                Remove-LumenBoxLibrary *>&1 | ForEach-Object { Write-Record $_ }
+                Write-Result $true 'Game library deleted.'
+            } catch { Write-Result $false "The library was not deleted: $(Get-InnerMessage $_)" }
+        }
         'rescue' {
             # Rescue mode through WinRM (doesn't need Sunshine). What it returns goes in the result message.
             if ($info.State -ne 'Running') { Write-Result $false "'$Name' is off."; break }
             if (-not $info.CanReadSecrets) { Write-Result $false "I can't get into it. $noSecrets"; break }
-            Write-Line 'INFO' "Rescue: $Action$(if ($Action -eq 'Kill') { " (proceso $ProcessId)" })."
+            Write-Line 'INFO' "Rescue: $Action$(if ($Action -eq 'Kill') { " (process $ProcessId)" })."
             $failed = $null; $procs = $null; $msg = $null
             try {
                 Invoke-LumenBoxRescue -Name $Name -Action $Action -ProcessId $ProcessId *>&1 | ForEach-Object {

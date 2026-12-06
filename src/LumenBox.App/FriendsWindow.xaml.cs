@@ -49,7 +49,7 @@ public partial class FriendsWindow : Window
         Closed += (_, _) => _timer.Stop();
     }
 
-    // ── Estado ──
+    // ── State ──
 
     private void Render()
     {
@@ -127,7 +127,7 @@ public partial class FriendsWindow : Window
     private void UpdateInviteButton() =>
         InviteButton.IsEnabled = InviteBox.IsEnabled && FriendBox.Text.Trim().Length > 0 && OwnerBox.Text.Trim().Length > 0 && File.Exists(StubPath);
 
-    // ── Acciones ──
+    // ── Actions ──
 
     private async void RemoteOn_Click(object sender, RoutedEventArgs e)
     {
@@ -148,6 +148,7 @@ public partial class FriendsWindow : Window
         var owner = OwnerBox.Text.Trim().Replace('\r', ' ').Replace('\n', ' ');
         if (friend.Length == 0 || owner.Length == 0) return;
         SetBusy(true);
+        LinkBox.Visibility = Visibility.Collapsed;
         ShowStatus(L.T("Creating the invitation…"), Amber);
         try
         {
@@ -156,10 +157,28 @@ public partial class FriendsWindow : Window
             var p = JsonSerializer.Deserialize<InvitePayload>(r.Message, Protocol.Json)!;
             var file = WriteInviteZip(p, owner);
             try { Directory.CreateDirectory(Path.GetDirectoryName(OwnerFile)!); File.WriteAllText(OwnerFile, owner); } catch { }
-            ShowStatus(L.T("✔ Invitation ready on your desktop: “{0}”. Send it to {1}: they have to right-click → “Extract all” and open “LumenBox Friend”; that installs and pairs everything. ", Path.GetFileName(file), friend) +
-                       L.T("“{0}” has to be on when they open it.", Shown), Green);
+            var done = L.T("✔ Invitation ready on your desktop: “{0}”. Send it to {1}: they have to right-click → “Extract all” and open “LumenBox Friend”; that installs and pairs everything. ", Path.GetFileName(file), friend) +
+                       L.T("“{0}” has to be on when they open it.", Shown);
+            ShowStatus(done, Green);
             FriendBox.Text = "";
-            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = false }); } catch { }
+            // With the broker, also a link (and its QR) so it doesn't have to be sent as a file.
+            string? linkError = null;
+            if (p.Broker is not null)
+            {
+                ShowStatus(done + "\n" + L.T("Creating the link…"), Green);
+                try
+                {
+                    var (url, until) = await InviteLink.CreateAsync(p, owner, BuildInvite(p, owner), InviteFileName(p), StubPath);
+                    LinkText.Text = url;
+                    LinkQr.Source = QrImage.Create(url);
+                    LinkHint.Text = L.T("Send it to {0} or let them scan it: on their PC it downloads the same invitation. It works until {1:g}; “Remove access” also deletes it.", friend, until.ToLocalTime());
+                    LinkBox.Visibility = Visibility.Visible;
+                }
+                catch (Exception ex) { linkError = ex.Message; }
+            }
+            ShowStatus(done + (linkError is null ? "" : "\n" + L.T("There is no link this time ({0}): send the .zip.", linkError)), Green);
+            if (LinkBox.Visibility != Visibility.Visible)
+                try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = false }); } catch { }
             await _refresh();
         }
         catch (ServiceUnavailableException ex) { ShowStatus("✖ " + ex.Message, Red); }
@@ -167,11 +186,16 @@ public partial class FriendsWindow : Window
         finally { SetBusy(false); }
     }
 
-    /// <summary>
-    /// Saves to the desktop a .zip with "LumenBox Friend.exe" (always the same, untouched: so it can be signed and build
-    /// reputation in SmartScreen) and the invitation in a separate .lumenbox (see Invite.cs: marker + base64 + #END#).
-    /// </summary>
-    private static string WriteInviteZip(InvitePayload p, string owner)
+    private void CopyLink_Click(object sender, RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(LinkText.Text); } catch { }
+    }
+
+    private static string Safe(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+    private static string InviteFileName(InvitePayload p) => L.T("Invitation for {0}.lumenbox", Safe(p.Friend));
+
+    /// <summary>The .lumenbox text (see Invite.cs: marker + base64 + #END#).</summary>
+    private static string BuildInvite(InvitePayload p, string owner)
     {
         var lines = new StringBuilder()
             .Append("org=").Append(p.Organization).Append('\n')
@@ -190,17 +214,25 @@ public partial class FriendsWindow : Window
                  .Append("gid=").Append(p.GroupId).Append('\n')
                  .Append("gsec=").Append(p.GroupSecret).Append('\n');
         if (p.Tag is not null) lines.Append("tag=").Append(p.Tag).Append('\n');
-        var invite = L.T("LumenBox invitation: {0} invites {1} to play on “{2}”.\r\n", owner, p.Friend, p.Machine) +
-                     L.T("Open it with “LumenBox Friend.exe” (it is in the same .zip).\r\n") +
-                     "#LUMENBOX-INVITE-V1#" + Convert.ToBase64String(Encoding.UTF8.GetBytes(lines.ToString())) + "#END#\r\n";
+        return L.T("LumenBox invitation: {0} invites {1} to play on “{2}”.\r\n", owner, p.Friend, p.Machine) +
+               L.T("Open it with “LumenBox Friend.exe” (it is in the same .zip).\r\n") +
+               "#LUMENBOX-INVITE-V1#" + Convert.ToBase64String(Encoding.UTF8.GetBytes(lines.ToString())) + "#END#\r\n";
+    }
+
+    /// <summary>
+    /// Saves to the desktop a .zip with "LumenBox Friend.exe" (always the same, untouched: so it can be signed and build
+    /// reputation in SmartScreen) and the invitation in a separate .lumenbox.
+    /// </summary>
+    private static string WriteInviteZip(InvitePayload p, string owner)
+    {
+        var invite = BuildInvite(p, owner);
         var desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        static string Safe(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         var file = Path.Combine(desk, L.T("Play on {0} ({1}).zip", Safe(p.Machine), Safe(p.Friend)));
         var tmp = file + ".tmp";
         using (var zip = ZipFile.Open(tmp, ZipArchiveMode.Create))
         {
             zip.CreateEntryFromFile(StubPath, "LumenBox Friend.exe", CompressionLevel.Optimal);
-            var entry = zip.CreateEntry(L.T("Invitation for {0}.lumenbox", Safe(p.Friend)), CompressionLevel.Optimal);
+            var entry = zip.CreateEntry(InviteFileName(p), CompressionLevel.Optimal);
             using var w = new StreamWriter(entry.Open(), new UTF8Encoding(false));
             w.Write(invite);
         }

@@ -53,7 +53,7 @@
             </StackPanel>
         </Border>
 
-        <!-- 2. Invitar -->
+        <!-- 2. Invite -->
         <StackPanel x:Name="InviteBox">
             <TextBlock Style="{StaticResource Label}" Text="{l:T '2 · INVITE A FRIEND'}"/>
             <Grid Margin="0,0,0,4">
@@ -104,6 +104,24 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <!-- Invitation link (through the broker): open it on the friend's PC, or scan the QR -->
+        <Border x:Name="LinkBox" CornerRadius="12" Padding="14,12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                Visibility="Collapsed" Margin="0,0,0,14">
+            <DockPanel>
+                <Image x:Name="LinkQr" DockPanel.Dock="Left" Width="132" Height="132" Margin="0,0,14,0" VerticalAlignment="Top"/>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="{l:T 'INVITATION LINK'}"/>
+                    <DockPanel Margin="0,4,0,6">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8C8;" Click="CopyLink_Click"
+                                ToolTip="{l:T 'Copy'}" AutomationProperties.Name="{l:T 'Copy the link'}"/>
+                        <TextBlock x:Name="LinkText" FontFamily="{StaticResource MonoFont}" FontSize="12" Foreground="{StaticResource Cyan}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock x:Name="LinkHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
         <Border x:Name="StatusBorder" CornerRadius="10" Padding="12,9" BorderThickness="1" Visibility="Collapsed" Margin="0,0,0,14">
             <TextBlock x:Name="StatusText" FontSize="12.5" TextWrapping="Wrap"/>

@@ -5,7 +5,8 @@ namespace LumenBox.Service;
 
 /// <summary>Data of an isolated user read from its instance.json (without the passwords).</summary>
 sealed record InstanceDef(string Name, string Backend, string? VmId, string? Ip, int? Port, int? MemoryGB, string? Error, int? Cpu = null, int? DiskGB = null,
-                          int? GuestVersion = null, string[]? GpuDriverDirs = null, string? WarpIp = null, string? WarpDeviceId = null);
+                          int? GuestVersion = null, string[]? GpuDriverDirs = null, string? WarpIp = null, string? WarpDeviceId = null,
+                          string? Mac = null, int? CpuLimit = null, string? CpuPriority = null, bool Library = false, string? Template = null, string? DiskParent = null);
 
 /// <summary>Sunshine web UI account of a user (the password, decrypted).</summary>
 sealed record SunshineLogin(string User, string Password);
@@ -65,7 +66,8 @@ static partial class InstanceStore
                 if (g.ValueKind == JsonValueKind.Array) dirs = g.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray();
                 else if (g.ValueKind == JsonValueKind.String) dirs = [g.GetString()!];
             }
-            return new InstanceDef(name, backend, Str("VmId"), Str("Ip"), Int("Port"), Int("MemoryGB"), null, Int("Cpu"), Int("DiskGB"), Int("GuestVersion"), dirs, Str("WarpIp"), Str("WarpDeviceId"));
+            return new InstanceDef(name, backend, Str("VmId"), Str("Ip"), Int("Port"), Int("MemoryGB"), null, Int("Cpu"), Int("DiskGB"), Int("GuestVersion"), dirs, Str("WarpIp"), Str("WarpDeviceId"),
+                                   Str("Mac"), Int("CpuLimit"), Str("CpuPriority"), r.TryGetProperty("Library", out var lib) && lib.ValueKind == JsonValueKind.True, Str("Template"), Str("DiskParent"));
         }
         catch (Exception ex)
         {

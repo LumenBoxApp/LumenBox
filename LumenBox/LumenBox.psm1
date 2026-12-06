@@ -614,8 +614,8 @@ function Get-LbLiteVmState {
 }
 
 function Get-LbLiteVmConfig {
-    <# HCS JSON document of a user's lightweight VM. #>
-    param($Instance)
+    <# HCS JSON document of a user's lightweight VM. $Library: second disk (the game library), if it has it. #>
+    param($Instance, [string]$Library)
     $vhd = Join-Path (Get-LbInstanceDir $Instance.Name) 'disk.vhdx'
     $doc = [ordered]@{
         Owner                             = 'LumenBox'
@@ -636,7 +636,8 @@ function Get-LbLiteVmConfig {
                     HighMmioGapInMB          = 32768
                     HostingProcessNameSuffix = Get-LbLiteProcessSuffix $Instance   # the process of its memory: vmmemLumenBox-<name>
                 }
-                Processor = [ordered]@{ Count = [int]$Instance.Cpu }
+                # CPU limits (Set-LumenBoxLimits): Limit in thousandths of a percent of each CPU, Weight against the other VMs (100 = normal).
+                Processor = [ordered]@{ Count = [int]$Instance.Cpu; Limit = [uint64](Get-LbCpuLimit $Instance) * 1000; Weight = [uint64](Get-LbCpuWeight $Instance) }
             }
             Devices         = [ordered]@{
                 Scsi            = [ordered]@{ '0' = [ordered]@{ Attachments = [ordered]@{ '0' = [ordered]@{ Type = 'VirtualDisk'; Path = $vhd } } } }
@@ -653,6 +654,9 @@ function Get-LbLiteVmConfig {
                 } }
             }
         }
+    }
+    if ($Library) {
+        $doc.VirtualMachine.Devices.Scsi['0'].Attachments['1'] = [ordered]@{ Type = 'VirtualDisk'; Path = $Library }
     }
     if ((Get-LumenBoxConfig).LiteUiDevices -eq $true) {
         $doc.VirtualMachine.Devices.Keyboard = @{}
@@ -694,7 +698,9 @@ function Start-LbLiteVm {
     [void](Reset-LbLiteEndpoint $Instance)
     $vhd = Join-Path (Get-LbInstanceDir $Instance.Name) 'disk.vhdx'
     [LbHcs]::GrantVmAccess($id, $vhd)
-    [LbHcs]::CreateStart($id, (ConvertTo-LbJson (Get-LbLiteVmConfig $Instance)), 300000)
+    $library = Get-LbLibraryAttachment $Instance
+    if ($library) { [LbHcs]::GrantVmAccess($id, $library) }
+    [LbHcs]::CreateStart($id, (ConvertTo-LbJson (Get-LbLiteVmConfig $Instance -Library $library)), 300000)
     # Same as WSL: the GPU is added once the VM is running.
     $modes = if ($GpuMode -eq 'Auto') { @('List', 'Mirror') } else { @($GpuMode) }
     $failures = @()
@@ -756,7 +762,7 @@ function Stop-LbLiteVm {
 }
 
 # =====================================================================
-#  Host: switch interno + NAT
+#  Host: internal switch + NAT
 # =====================================================================
 
 function Test-LumenBoxHost {
@@ -945,7 +951,15 @@ function Mount-LbWindowsVhd {
     $win = Get-Partition -DiskNumber $disk.Number | Where-Object { $_.GptType -eq $script:GptBasic } | Sort-Object Size -Descending | Select-Object -First 1
     if (-not $win) { Dismount-VHD -Path $VhdPath; throw "Disk $VhdPath has no Windows partition." }
     if (-not $win.DriveLetter -or $win.DriveLetter -eq [char]0) { $win | Add-PartitionAccessPath -AssignDriveLetter }
-    Get-LbDriveLetter $disk.Number $win.PartitionNumber
+    $letter = Get-LbDriveLetter $disk.Number $win.PartitionNumber
+    # A copied disk (clone, template, backup) can come back with the letter it had before, before its volume is ready, and
+    # this PowerShell session may not know that drive yet ("there is no drive named 'G'"): wait for it and register it.
+    for ($t = 0; $t -lt 40 -and -not [IO.Directory]::Exists("$letter\Windows"); $t++) { Start-Sleep -Milliseconds 250 }
+    $drive = $letter.TrimEnd(':')
+    if (-not (Get-PSDrive -Name $drive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
+        New-PSDrive -Name $drive -PSProvider FileSystem -Root "$letter\" -Scope Global | Out-Null
+    }
+    $letter
 }
 
 function Copy-LbGuestFiles {
@@ -1481,15 +1495,22 @@ function Get-LbUnattend {
 }
 
 function Write-LbInstanceIdentity {
-    <# Writes the user's unattend.xml and its data (IP, port, accounts) to its disk. #>
-    param($Instance, [string]$VhdPath)
-    $zygote = Get-Content (Get-LbPaths).ZygoteInfo -Raw | ConvertFrom-Json
+    <#
+        Writes the user's unattend.xml and its data (IP, port, accounts) to its disk.
+        With -CloneId the disk already has an installed Windows (a clone, a template or a backup): there is no unattend.xml,
+        and on its next start the guest takes the new identity (network, computer name, Sunshine, WARP) once.
+    #>
+    param($Instance, [string]$VhdPath, [string]$CloneId)
     $W = Mount-LbWindowsVhd -VhdPath $VhdPath
     try {
         $userPassword = Unprotect-LbSecret $Instance.UserPassword
         $utf8 = New-Object Text.UTF8Encoding($false)
-        New-Item -ItemType Directory -Force "$W\Windows\Panther", "$W\LumenBox" | Out-Null
-        [IO.File]::WriteAllText("$W\Windows\Panther\unattend.xml", (Get-LbUnattend -Instance $Instance -Password $userPassword -Language $zygote.Language), $utf8)
+        New-Item -ItemType Directory -Force "$W\LumenBox" | Out-Null
+        if (-not $CloneId) {
+            $zygote = Get-Content (Get-LbPaths).ZygoteInfo -Raw | ConvertFrom-Json
+            New-Item -ItemType Directory -Force "$W\Windows\Panther" | Out-Null
+            [IO.File]::WriteAllText("$W\Windows\Panther\unattend.xml", (Get-LbUnattend -Instance $Instance -Password $userPassword -Language $zygote.Language), $utf8)
+        }
         $guest = [ordered]@{
             Name             = $Instance.Name
             Ip               = $Instance.Ip
@@ -1502,7 +1523,9 @@ function Write-LbInstanceIdentity {
             UserPassword     = $userPassword
             SunshineUser     = $Instance.SunshineUser
             SunshinePassword = Unprotect-LbSecret $Instance.SunshinePassword
+            ComputerName     = Get-LbGuestComputerName $Instance
         }
+        if ($CloneId) { $guest.CloneId = $CloneId }
         [IO.File]::WriteAllText("$W\LumenBox\instance.json", ($guest | ConvertTo-Json), $utf8)
         Copy-LbGuestFiles -WindowsDrive $W
         Write-LbGuestRescueKey -Instance $Instance -WindowsDrive $W
@@ -1738,10 +1761,31 @@ function New-LumenBox {
         [ValidateRange(0, 100)][int]$GpuPercent = 0,
         [string]$UserName = '',
         # Size of C: in GB. 0 = the Zygote's (ZygoteDiskGB). It can be more (the disk grows) or less (C: shrinks).
-        [ValidateRange(0, 4096)][int]$DiskGB = 0
+        [ValidateRange(0, 4096)][int]$DiskGB = 0,
+        # Instead of a clean Windows: a copy of a template (its disk stays shared, read-only), of another user (off)
+        # or of a backup folder made with Backup-LumenBox. Only for lightweight VMs.
+        [string]$Template,
+        [string]$CloneFrom,
+        [string]$BackupPath,
+        [Security.SecureString]$BackupPassword
     )
     Assert-LbAdmin
     $c = Get-LumenBoxConfig; $p = Get-LbPaths
+    $source = $null   # what the copy comes from: its account and its GPU driver are kept
+    if (@($Template, $CloneFrom, $BackupPath | Where-Object { $_ }).Count -gt 1) { throw 'Choose only one of -Template, -CloneFrom and -BackupPath.' }
+    if ($Template) { $source = Get-LumenBoxTemplate -Template $Template; if (-not $source) { throw "The template '$Template' doesn't exist." } }
+    if ($CloneFrom) {
+        $source = Read-LbInstance $CloneFrom
+        if ((Get-LbBackend $source) -ne 'Hcs') { throw 'Only light VMs can be cloned.' }
+        Assert-LbInstanceOff $source
+    }
+    if ($BackupPath) { $source = Read-LbBackup -Path $BackupPath -Password $BackupPassword }
+    if ($source) {
+        $Backend = 'Hcs'
+        if (-not $UserName) { $UserName = $source.UserName }
+        if (-not $MemoryGB) { $MemoryGB = [int]$source.MemoryGB }
+        if (-not $Cpu) { $Cpu = [int]$source.Cpu }
+    }
     if (-not $Backend) { $Backend = if ($c.DefaultBackend -eq 'HyperV') { 'HyperV' } else { 'Hcs' } }
     $hcs = $Backend -eq 'Hcs'
     if (-not (Test-Path $p.ZygoteInfo)) { throw 'First create the Zygote with New-LumenBoxZygote (or finish it with -Resume).' }
@@ -1798,12 +1842,16 @@ function New-LumenBox {
         MemoryGB         = $MemoryGB
         Cpu              = $Cpu
         UserName         = $UserName
-        UserPassword     = Protect-LbSecret (New-LbPassword)
+        UserPassword     = $(if ($source) { Protect-LbSecret (Unprotect-LbSecret $source.UserPassword) } else { Protect-LbSecret (New-LbPassword) })
         SunshineUser     = 'lumenbox'
         SunshinePassword = Protect-LbSecret (New-LbPassword)
         # Which version of the guest files and of the GPU driver it has (to warn when it needs an update).
         GuestVersion     = Get-LbGuestRevision
-        GpuDriverDirs    = @($zinfo.GpuDriverDirs)
+        GpuDriverDirs    = $(if ($source) { @($source.GpuDriverDirs) } else { @($zinfo.GpuDriverDirs) })
+    }
+    if ($Template) { $rest.Template = $source.Name }
+    foreach ($k in 'CpuLimit', 'CpuPriority', 'Library') {
+        if ($source -and $source.PSObject.Properties.Name -contains $k -and $null -ne $source.$k) { $rest[$k] = $source.$k }
     }
     foreach ($k in $rest.Keys) { $fields[$k] = $rest[$k] }
     $inst = [pscustomobject]$fields
@@ -1814,8 +1862,28 @@ function New-LumenBox {
             Write-LbInfo "Creating its connection to the network '$($c.LiteNetworkName)': IP $($inst.Ip) and ports $($Port - 5)-$($Port + 21) forwarded..."
             [void](New-LbLiteEndpoint -Instance $inst)
         }
-        Write-LbInfo "Creating the disk of '$Name' on top of the Zygote..."
-        $vhd = New-LbInstanceDisk -Instance $inst
+        if ($source) {
+            $vhd = Join-Path (Get-LbInstanceDir $Name) 'disk.vhdx'
+            if ($Template) {
+                Write-LbInfo "Creating the disk of '$Name' on top of the template '$Template'..."
+                New-VHD -Path $vhd -ParentPath (Get-LbTemplateDisk $Template) -Differencing | Out-Null
+            } elseif ($CloneFrom) {
+                Write-LbInfo "Copying the disk of '$($CloneFrom.ToLower())' (only what differs from the Zygote; it can take a few minutes)..."
+                Copy-LbFlatDisk -From (Get-LbDiskPath $source) -To $vhd
+            } else {
+                Write-LbInfo "Copying the disk of the backup (it can take a few minutes)..."
+                Copy-LbBackupDisk -Backup $source -To $vhd
+            }
+            Write-LbInstanceIdentity -Instance $inst -VhdPath $vhd -CloneId ([guid]::NewGuid().ToString())
+            if (-not $DiskGB -and $source.PSObject.Properties.Name -contains 'DiskGB' -and $source.DiskGB) {
+                # The copy already has that C: size: it is only written down.
+                $inst | Add-Member -NotePropertyName DiskGB -NotePropertyValue ([int]$source.DiskGB) -Force
+                Save-LbInstance $inst
+            }
+        } else {
+            Write-LbInfo "Creating the disk of '$Name' on top of the Zygote..."
+            $vhd = New-LbInstanceDisk -Instance $inst
+        }
         if ($DiskGB) {
             if ($DiskGB -lt 32) { throw 'The disk has to be at least 32 GB.' }
             $d = Set-LbWindowsDiskSize -VhdPath $vhd -SizeGB $DiskGB
@@ -1966,7 +2034,17 @@ function Reset-LumenBox {
     if ((Get-LbBackend $i) -eq 'Hcs') {
         # The lightweight VM gets permission on the new disk when it starts (HcsGrantVmAccess).
         Stop-LbLiteVm -Instance $i -TurnOff
-        [void](New-LbInstanceDisk -Instance $i)
+        if ($i.PSObject.Properties.Name -contains 'Template' -and $i.Template) {
+            # It came from a template: back to the template as it was.
+            $vhd = Get-LbDiskPath $i
+            Remove-Item $vhd -Force -ErrorAction SilentlyContinue
+            New-VHD -Path $vhd -ParentPath (Get-LbTemplateDisk $i.Template) -Differencing | Out-Null
+            Write-LbInstanceIdentity -Instance $i -VhdPath $vhd -CloneId ([guid]::NewGuid().ToString())
+        } else {
+            [void](New-LbInstanceDisk -Instance $i)
+        }
+        # Its snapshots stay (they can still be restored), but the disk no longer comes from them.
+        if ($i.PSObject.Properties.Name -contains 'DiskParent') { $i.PSObject.Properties.Remove('DiskParent'); Save-LbInstance $i }
     } else {
         $vm = Get-VM -Name $i.VMName
         if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
@@ -2543,10 +2621,575 @@ function Assert-LbInstanceOff {
     if ($state -ne 'Off') { throw "First shut down '$($Instance.Name)' (Stop-LumenBox)." }
 }
 
+# =====================================================================
+#  Disks: snapshots, templates, clones and backups
+# =====================================================================
+# A user's disk is a chain of differencing VHDX: disk.vhdx (what it writes now) -> [snapshots] -> [template] -> Zygote.
+# Everything below disk.vhdx is read-only and shared: the VM only writes to disk.vhdx.
+
+function Get-LbDiskPath { param($Instance) Join-Path (Get-LbInstanceDir $Instance.Name) 'disk.vhdx' }
+
+function Grant-LbVmRead {
+    <# The VM worker processes read the parents of a VM disk: like the Zygote, they get read access for "Virtual Machines". #>
+    param([string]$Path)
+    & icacls.exe $Path /grant '*S-1-5-83-0:(R)' | Out-Null
+}
+
+function Copy-LbFlatDisk {
+    <#
+        Copies a disk chain to a new differencing disk of the Zygote with only what differs from it (a few GB instead of the whole
+        Windows). The copy doesn't depend on the snapshots or templates of the original.
+    #>
+    param([string]$From, [string]$To)
+    # Convert-VHD -VHDType Differencing -ParentPath only keeps the top layer of the chain, so it can't be used here.
+    # Instead: copy each layer above the Zygote, chain the copies again and merge them down into the bottom one.
+    $zygote = [IO.Path]::GetFullPath((Get-LbPaths).ZygoteVhd)
+    $layers = New-Object Collections.Generic.List[string]
+    $p = [IO.Path]::GetFullPath($From)
+    while ($p -and $p -ne $zygote) {
+        if ($layers.Count -ge 64) { throw "The disk chain of $From is too long." }
+        $layers.Add($p)
+        $parent = (Get-VHD -Path $p).ParentPath
+        if (-not $parent) { throw "The disk $p doesn't come from the Windows base image (Zygote)." }
+        $p = [IO.Path]::GetFullPath($parent)
+    }
+    if ($layers.Count -eq 0) { throw "$From is the Windows base image itself." }
+    $work = "$To.layers"
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $work | Out-Null
+    try {
+        # $layers[0] is the top (the user's disk); the last one sits on the Zygote and becomes the copy.
+        Copy-Item -LiteralPath $layers[$layers.Count - 1] -Destination $To -Force
+        Set-VHD -Path $To -ParentPath $zygote
+        $below = $To
+        for ($k = $layers.Count - 2; $k -ge 0; $k--) {
+            $copy = Join-Path $work "$k.vhdx"
+            Copy-Item -LiteralPath $layers[$k] -Destination $copy -Force
+            Set-VHD -Path $copy -ParentPath $below
+            $below = $copy
+        }
+        if ($below -ne $To) { Merge-VHD -Path $below -DestinationPath $To }
+    } catch {
+        Remove-Item -LiteralPath $To -Force -ErrorAction SilentlyContinue
+        throw
+    } finally {
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-LbSnapshotFile { param([string]$Name) Join-Path (Get-LbInstanceDir $Name) 'snapshots.json' }
+
+function Read-LbSnapshots {
+    param([string]$Name)
+    $f = Get-LbSnapshotFile $Name
+    if (-not (Test-Path $f)) { return @() }
+    # Windows PowerShell's ConvertFrom-Json emits a JSON array as ONE object: assign it first so foreach enumerates it
+    # (inside @(...) it stays a single item, and += would nest it).
+    $all = Get-Content $f -Raw | ConvertFrom-Json
+    foreach ($s in $all) { $s }
+}
+
+function Save-LbSnapshots {
+    param([string]$Name, $Snapshots)
+    $json = ConvertTo-Json -InputObject @($Snapshots) -Depth 4
+    [IO.File]::WriteAllText((Get-LbSnapshotFile $Name), $json, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Get-LbSnapshotVhd { param([string]$Name, [string]$Id) Join-Path (Get-LbInstanceDir $Name) "snapshots\$Id.vhdx" }
+
+function Get-LumenBoxSnapshot {
+    <# Snapshots of a user, oldest first. Current = the one its disk comes from now; Size_GB = what it takes on the PC. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
+    $i = Read-LbInstance $Name
+    $current = if ($i.PSObject.Properties.Name -contains 'DiskParent') { [string]$i.DiskParent } else { '' }
+    foreach ($s in Read-LbSnapshots $i.Name) {
+        $f = Get-LbSnapshotVhd $i.Name $s.Id
+        [pscustomobject]@{
+            Id = $s.Id; Label = $s.Label; CreatedUtc = $s.CreatedUtc; Parent = $s.Parent
+            Current = ($s.Id -eq $current)
+            Size_GB = if (Test-Path $f) { [math]::Round((Get-Item $f).Length / 1GB, 1) } else { $null }
+        }
+    }
+}
+
+function New-LumenBoxSnapshot {
+    <#
+        Saves the current state of a user's disk (with the user off). The disk becomes read-only and the user keeps writing to
+        a new disk on top: taking one is instant and takes no space until it changes.
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [string]$Label)
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Snapshots are only available for light VMs.' }
+    Assert-LbInstanceOff $i
+    $list = @(Read-LbSnapshots $i.Name)
+    if ($list.Count -ge 20) { throw 'It already has 20 snapshots: delete some first.' }
+    $id = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    if (-not $Label) { $Label = (Get-Date).ToString('g') }
+    $Label = $Label.Trim(); if ($Label.Length -gt 60) { $Label = $Label.Substring(0, 60) }
+    $dir = Join-Path (Get-LbInstanceDir $i.Name) 'snapshots'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $disk = Get-LbDiskPath $i
+    $snap = Get-LbSnapshotVhd $i.Name $id
+    Move-Item $disk $snap
+    try {
+        New-VHD -Path $disk -ParentPath $snap -Differencing | Out-Null
+    } catch { Move-Item $snap $disk -Force; throw }
+    Grant-LbVmRead $snap
+    $parent = if ($i.PSObject.Properties.Name -contains 'DiskParent') { $i.DiskParent } else { $null }
+    $list += [pscustomobject]@{ Id = $id; Label = $Label; CreatedUtc = (Get-Date).ToUniversalTime().ToString('o'); Parent = $parent
+                               GuestVersion = $i.GuestVersion; GpuDriverDirs = @($i.GpuDriverDirs) }
+    Save-LbSnapshots $i.Name $list
+    $i | Add-Member -NotePropertyName DiskParent -NotePropertyValue $id -Force
+    Save-LbInstance $i
+    Write-LbInfo "Snapshot '$Label' of '$($i.Name)' saved."
+    $id
+}
+
+function Restore-LumenBoxSnapshot {
+    <# Goes back to a snapshot (with the user off). What the user changed since then is lost, unless -SaveCurrent saves it first. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Id, [switch]$SaveCurrent)
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    Assert-LbInstanceOff $i
+    $s = Read-LbSnapshots $i.Name | Where-Object Id -eq $Id
+    if (-not $s) { throw "The snapshot $Id doesn't exist." }
+    if ($SaveCurrent) { [void](New-LumenBoxSnapshot -Name $i.Name -Label "Before going back to '$($s.Label)'"); $i = Read-LbInstance $Name }
+    $disk = Get-LbDiskPath $i
+    for ($t = 0; (Test-Path $disk) -and $t -lt 15; $t++) {
+        try { Remove-Item $disk -Force -ErrorAction Stop } catch { if ($t -eq 14) { throw } ; Start-Sleep -Seconds 2 }
+    }
+    New-VHD -Path $disk -ParentPath (Get-LbSnapshotVhd $i.Name $Id) -Differencing | Out-Null
+    $i | Add-Member -NotePropertyName DiskParent -NotePropertyValue $Id -Force
+    # The disk now has the guest files and the GPU driver it had then: the app offers "Update" if they are old.
+    if ($s.PSObject.Properties.Name -contains 'GuestVersion') { $i | Add-Member -NotePropertyName GuestVersion -NotePropertyValue $s.GuestVersion -Force }
+    if ($s.PSObject.Properties.Name -contains 'GpuDriverDirs') { $i | Add-Member -NotePropertyName GpuDriverDirs -NotePropertyValue @($s.GpuDriverDirs) -Force }
+    Save-LbInstance $i
+    Write-LbInfo "'$($i.Name)' is back to the snapshot '$($s.Label)'."
+}
+
+function Remove-LumenBoxSnapshot {
+    <#
+        Deletes a snapshot (with the user off). Its data isn't lost for whatever comes after it: if exactly one disk sits on top of it,
+        that disk is merged into it. A snapshot with two branches on top (after going back to it) can't be deleted until one goes.
+    #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Id)
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    Assert-LbInstanceOff $i
+    $list = @(Read-LbSnapshots $i.Name)
+    $s = $list | Where-Object Id -eq $Id
+    if (-not $s) { throw "The snapshot $Id doesn't exist." }
+    $file = Get-LbSnapshotVhd $i.Name $Id
+    $current = if ($i.PSObject.Properties.Name -contains 'DiskParent') { [string]$i.DiskParent } else { '' }
+    $children = @($list | Where-Object { [string]$_.Parent -eq $Id })
+    $diskOnTop = $current -eq $Id
+    $count = $children.Count + [int]$diskOnTop
+    if ($count -gt 1) { throw "Other snapshots and the current disk come from '$($s.Label)': delete those snapshots first." }
+    if ($count -eq 0) {
+        Remove-Item $file -Force
+    } else {
+        # Its only child is merged into it, and the result takes the child's place (same file name).
+        $childFile = if ($diskOnTop) { Get-LbDiskPath $i } else { Get-LbSnapshotVhd $i.Name $children[0].Id }
+        Write-LbInfo "Merging the snapshot with what comes after it (it can take a few minutes)..."
+        Merge-VHD -Path $childFile -DestinationPath $file
+        Move-Item $file $childFile -Force
+        if (-not $diskOnTop) {
+            Grant-LbVmRead $childFile
+            # What sits on the child now has to point to the merged file (it is another disk for Hyper-V).
+            foreach ($g in @($list | Where-Object { [string]$_.Parent -eq $children[0].Id })) {
+                Set-VHD -Path (Get-LbSnapshotVhd $i.Name $g.Id) -ParentPath $childFile -IgnoreIdMismatch
+            }
+            if ($current -eq $children[0].Id) { Set-VHD -Path (Get-LbDiskPath $i) -ParentPath $childFile -IgnoreIdMismatch }
+            $children[0].Parent = $s.Parent
+        } else {
+            $i | Add-Member -NotePropertyName DiskParent -NotePropertyValue $s.Parent -Force
+            Save-LbInstance $i
+        }
+    }
+    Save-LbSnapshots $i.Name @($list | Where-Object Id -ne $Id)
+    Write-LbInfo "Snapshot '$($s.Label)' of '$($i.Name)' deleted."
+}
+
+# --- Templates ---
+
+function Get-LbTemplatesDir { Join-Path (Get-LbPaths).Root 'templates' }
+function Get-LbTemplateDisk { param([string]$Template) Join-Path (Get-LbTemplatesDir) "$($Template.ToLower())\disk.vhdx" }
+
+function Get-LumenBoxTemplate {
+    <# Templates: users' disks saved to create new users from them (Users = who comes from each one). #>
+    [CmdletBinding()] param([string]$Template)
+    $root = Get-LbTemplatesDir
+    if (-not (Test-Path $root)) { return }
+    $users = @(Get-LbAllInstances)
+    foreach ($d in Get-ChildItem $root -Directory) {
+        if ($Template -and $d.Name -ne $Template.ToLower()) { continue }
+        $f = Join-Path $d.FullName 'template.json'
+        if (-not (Test-Path $f)) { continue }
+        $t = Get-Content $f -Raw | ConvertFrom-Json
+        $disk = Join-Path $d.FullName 'disk.vhdx'
+        $t | Add-Member -NotePropertyName Size_GB -NotePropertyValue $(if (Test-Path $disk) { [math]::Round((Get-Item $disk).Length / 1GB, 1) } else { $null }) -Force
+        $t | Add-Member -NotePropertyName Users -NotePropertyValue @($users | Where-Object { $_.PSObject.Properties.Name -contains 'Template' -and $_.Template -eq $t.Name } | ForEach-Object Name) -Force
+        $t
+    }
+}
+
+function New-LumenBoxTemplate {
+    <#
+        Saves a copy of a user's disk (with the user off) as a template: new users made from it already have everything it had
+        installed (Steam, games, settings), with their own network, computer name and Sunshine.
+    #>
+    [CmdletBinding()] param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][ValidatePattern('^[A-Za-z][A-Za-z0-9-]{1,20}$')][string]$Template,
+        [string]$Label
+    )
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Templates are only available for light VMs.' }
+    Assert-LbInstanceOff $i
+    $Template = $Template.ToLower()
+    $dir = Join-Path (Get-LbTemplatesDir) $Template
+    if (Test-Path (Join-Path $dir 'template.json')) { throw "The template '$Template' already exists." }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $disk = Join-Path $dir 'disk.vhdx'
+    try {
+        Write-LbInfo "Copying the disk of '$($i.Name)' to the template '$Template' (only what differs from the Zygote; it can take a few minutes)..."
+        Remove-Item $disk -Force -ErrorAction SilentlyContinue
+        Copy-LbFlatDisk -From (Get-LbDiskPath $i) -To $disk
+        Grant-LbVmRead $disk
+        $t = [ordered]@{
+            Name          = $Template
+            Label         = $(if ($Label) { $Label.Trim() } else { $Template })
+            Source        = $i.Name
+            CreatedUtc    = (Get-Date).ToUniversalTime().ToString('o')
+            UserName      = $i.UserName
+            UserPassword  = $i.UserPassword
+            MemoryGB      = $i.MemoryGB
+            Cpu           = $i.Cpu
+            DiskGB        = $(if ($i.PSObject.Properties.Name -contains 'DiskGB') { $i.DiskGB } else { $null })
+            GuestVersion  = $i.GuestVersion
+            GpuDriverDirs = @($i.GpuDriverDirs)
+        }
+        $f = Join-Path $dir 'template.json'
+        [IO.File]::WriteAllText($f, ($t | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+        Protect-LbInstanceFile $f   # it carries the account's password (machine DPAPI)
+    } catch {
+        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    Write-LbInfo "Template '$Template' saved from '$($i.Name)'."
+}
+
+function Remove-LumenBoxTemplate {
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Template)
+    Assert-LbAdmin
+    $t = Get-LumenBoxTemplate -Template $Template
+    if (-not $t) { throw "The template '$Template' doesn't exist." }
+    if (@($t.Users).Count) { throw "These users come from the template and need it: $(@($t.Users) -join ', '). Delete them first." }
+    Remove-Item (Join-Path (Get-LbTemplatesDir) $t.Name) -Recurse -Force
+    Write-LbInfo "Template '$($t.Name)' deleted."
+}
+
+# --- Backups ---
+
+function Protect-LbBackupSecret {
+    <# Encrypts with a password (AES-256, key from PBKDF2-SHA256), so the backup works on another PC. Format "a:<salt>:<iv>:<data>". #>
+    param([string]$Text, [Security.SecureString]$Password)
+    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password))
+    $salt = New-Object byte[] 16; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
+    $kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes($plain, $salt, 200000, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $kdf.GetBytes(32); $aes.GenerateIV()
+    $data = [Text.Encoding]::UTF8.GetBytes("LB1:$Text")   # LB1: lets a wrong password always be detected
+    $enc = $aes.CreateEncryptor().TransformFinalBlock($data, 0, $data.Length)
+    'a:' + [Convert]::ToBase64String($salt) + ':' + [Convert]::ToBase64String($aes.IV) + ':' + [Convert]::ToBase64String($enc)
+}
+
+function Unprotect-LbBackupSecret {
+    param([string]$Text, [Security.SecureString]$Password)
+    if ($Text -notlike 'a:*') { return Unprotect-LbSecret $Text }
+    if (-not $Password) { throw 'This backup has a password: give it to restore it.' }
+    $parts = $Text.Split(':')
+    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password))
+    $kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes($plain, [Convert]::FromBase64String($parts[1]), 200000, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $kdf.GetBytes(32); $aes.IV = [Convert]::FromBase64String($parts[2])
+    $enc = [Convert]::FromBase64String($parts[3])
+    $out = $null
+    try { $out = [Text.Encoding]::UTF8.GetString($aes.CreateDecryptor().TransformFinalBlock($enc, 0, $enc.Length)) } catch { }
+    if (-not $out -or -not $out.StartsWith('LB1:')) { throw 'The backup password is not correct.' }
+    $out.Substring(4)
+}
+
+function Backup-LumenBox {
+    <#
+        Copies a user (with the user off) to a folder: <Path>\LumenBox-<user>-<date>. Restore it with New-LumenBox -BackupPath.
+          Normal: only what differs from the Zygote (small); it can only be restored on this PC (or one with the same Zygote).
+          -Portable: the whole Windows (~20 GB more), protected with -Password; it can be restored on another PC.
+    #>
+    [CmdletBinding()] param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$Portable,
+        [Security.SecureString]$Password
+    )
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Backups are only available for light VMs.' }
+    Assert-LbInstanceOff $i
+    if ($Portable -and -not $Password) { throw 'A portable backup needs a password (it carries the user''s Windows password).' }
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Force $Path | Out-Null }
+    $dest = Join-Path $Path ("LumenBox-$($i.Name)-" + (Get-Date).ToString('yyyyMMdd-HHmm'))
+    if (Test-Path $dest) { throw "The folder $dest already exists." }
+    New-Item -ItemType Directory $dest | Out-Null
+    try {
+        $disk = Join-Path $dest 'disk.vhdx'
+        if ($Portable) {
+            Write-LbInfo "Copying the whole Windows of '$($i.Name)' (it can take 10-20 minutes)..."
+            Convert-VHD -Path (Get-LbDiskPath $i) -DestinationPath $disk -VHDType Dynamic
+        } else {
+            Write-LbInfo "Copying the disk of '$($i.Name)' (only what differs from the Zygote)..."
+            Copy-LbFlatDisk -From (Get-LbDiskPath $i) -To $disk
+        }
+        $secret = if ($Portable) { Protect-LbBackupSecret -Text (Unprotect-LbSecret $i.UserPassword) -Password $Password } else { $i.UserPassword }
+        $b = [ordered]@{
+            Format        = 1
+            Name          = $i.Name
+            CreatedUtc    = (Get-Date).ToUniversalTime().ToString('o')
+            Portable      = [bool]$Portable
+            ZygoteId      = $(if ($Portable) { $null } else { [string](Get-VHD (Get-LbPaths).ZygoteVhd).DiskIdentifier })
+            UserName      = $i.UserName
+            UserPassword  = $secret
+            MemoryGB      = $i.MemoryGB
+            Cpu           = $i.Cpu
+            DiskGB        = $(if ($i.PSObject.Properties.Name -contains 'DiskGB') { $i.DiskGB } else { $null })
+            GuestVersion  = $i.GuestVersion
+            GpuDriverDirs = @($i.GpuDriverDirs)
+            Machine       = $env:COMPUTERNAME
+        }
+        [IO.File]::WriteAllText((Join-Path $dest 'backup.json'), ($b | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    } catch {
+        Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    $gb = [math]::Round(((Get-ChildItem $dest -File | Measure-Object Length -Sum).Sum) / 1GB, 1)
+    Write-LbInfo "Backup of '$($i.Name)' saved in $dest ($gb GB)."
+    $dest
+}
+
+function Read-LbBackup {
+    <# Reads a backup folder. Its password comes back in machine format (Protect-LbSecret), like a user's. #>
+    param([Parameter(Mandatory)][string]$Path, [Security.SecureString]$Password)
+    $f = Join-Path $Path 'backup.json'
+    if (-not (Test-Path -LiteralPath $f)) { throw "There is no LumenBox backup in $Path (backup.json is missing)." }
+    if (-not (Test-Path -LiteralPath (Join-Path $Path 'disk.vhdx'))) { throw "The backup in $Path has no disk.vhdx." }
+    $b = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+    if (-not $b.Portable) {
+        $zid = [string](Get-VHD (Get-LbPaths).ZygoteVhd).DiskIdentifier
+        if ($b.ZygoteId -and $b.ZygoteId -ne $zid) { throw 'This backup was made on another PC (or with another base image): only portable backups can be restored here.' }
+    }
+    $b.UserPassword = Protect-LbSecret (Unprotect-LbBackupSecret -Text $b.UserPassword -Password $Password)
+    $b | Add-Member -NotePropertyName Path -NotePropertyValue (Resolve-Path -LiteralPath $Path).Path -Force
+    $b
+}
+
+function Copy-LbBackupDisk {
+    param($Backup, [string]$To)
+    $from = Join-Path $Backup.Path 'disk.vhdx'
+    Copy-Item -LiteralPath $from -Destination $To
+    # A normal backup sits on the Zygote: its parent is pointed to this PC's (it can be in another place).
+    if (-not $Backup.Portable) { Set-VHD -Path $To -ParentPath (Get-LbPaths).ZygoteVhd }
+}
+
+# --- Shared game library ---
+# One disk (library.vhdx, NTFS "LumenBox Games") that every user with the library sees as G:. Each user writes to its own
+# differencing disk on top (game updates, saves), so they don't get in each other's way. To install or update games for
+# everyone: Enter-LumenBoxLibraryEdit with one user (the others with the library off), install, shut it down and
+# Exit-LumenBoxLibraryEdit. The users then get the new library (their own changes on it are reset).
+
+function Get-LbLibraryPaths {
+    $d = Join-Path (Get-LbPaths).Root 'library'
+    [pscustomobject]@{ Dir = $d; Vhd = Join-Path $d 'library.vhdx'; Info = Join-Path $d 'library.json' }
+}
+
+function Read-LbLibrary {
+    $p = Get-LbLibraryPaths
+    if (-not (Test-Path $p.Info) -or -not (Test-Path $p.Vhd)) { return $null }
+    Get-Content $p.Info -Raw | ConvertFrom-Json
+}
+
+function Save-LbLibrary {
+    param($Library)
+    [IO.File]::WriteAllText((Get-LbLibraryPaths).Info, ($Library | ConvertTo-Json -Depth 3), (New-Object Text.UTF8Encoding($false)))
+}
+
+function Test-LbUsesLibrary { param($Instance) $Instance.PSObject.Properties.Name -contains 'Library' -and $Instance.Library -eq $true }
+
+function Get-LumenBoxLibrary {
+    <# The shared library: size, what it takes, who uses it and who is editing it ($null if there isn't one). #>
+    [CmdletBinding()] param()
+    $lib = Read-LbLibrary
+    if (-not $lib) { return $null }
+    $p = Get-LbLibraryPaths
+    [pscustomobject]@{
+        SizeGB    = $lib.SizeGB
+        File_GB   = [math]::Round((Get-Item $p.Vhd).Length / 1GB, 1)
+        Version   = $lib.Version
+        EditingBy = $lib.EditingBy
+        Users     = @(Get-LbAllInstances | Where-Object { Test-LbUsesLibrary $_ } | ForEach-Object Name)
+    }
+}
+
+function New-LumenBoxLibrary {
+    [CmdletBinding()] param([ValidateRange(64, 8192)][int]$SizeGB = 1024)
+    Assert-LbAdmin
+    $p = Get-LbLibraryPaths
+    if (Read-LbLibrary) { throw 'The library already exists.' }
+    New-Item -ItemType Directory -Force $p.Dir | Out-Null
+    Remove-Item $p.Vhd -Force -ErrorAction SilentlyContinue
+    New-VHD -Path $p.Vhd -SizeBytes ([int64]$SizeGB * 1GB) -Dynamic | Out-Null
+    try {
+        $disk = Mount-VHD -Path $p.Vhd -Passthru | Get-Disk
+        Initialize-Disk -Number $disk.Number -PartitionStyle GPT
+        $part = New-Partition -DiskNumber $disk.Number -UseMaximumSize
+        Format-Volume -Partition $part -FileSystem NTFS -NewFileSystemLabel 'LumenBox Games' -AllocationUnitSize 65536 -Confirm:$false | Out-Null
+    } finally { Dismount-VHD -Path $p.Vhd -ErrorAction SilentlyContinue }
+    Grant-LbVmRead $p.Vhd
+    Save-LbLibrary ([ordered]@{ SizeGB = $SizeGB; Version = 1; EditingBy = $null; CreatedUtc = (Get-Date).ToUniversalTime().ToString('o') })
+    Write-LbInfo "Game library created ($SizeGB GB, it only takes what it holds)."
+}
+
+function Remove-LumenBoxLibrary {
+    [CmdletBinding()] param()
+    Assert-LbAdmin
+    $p = Get-LbLibraryPaths
+    $users = @(Get-LbAllInstances | Where-Object { Test-LbUsesLibrary $_ })
+    $on = @($users | Where-Object { (Get-LbLiteVmState $_.VmId) -ne 'Off' } | ForEach-Object Name)
+    if ($on) { throw "Shut down first the users that have the library: $($on -join ', ')." }
+    foreach ($u in $users) {
+        Remove-Item (Join-Path (Get-LbInstanceDir $u.Name) 'library.*') -Force -ErrorAction SilentlyContinue
+        $u.Library = $false; Save-LbInstance $u
+    }
+    Remove-Item $p.Dir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-LbInfo 'Game library deleted.'
+}
+
+function Set-LumenBoxLibrary {
+    <# Gives (or takes away) the library to a user. It applies at its next start. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][bool]$Enabled)
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'The library is only available for light VMs.' }
+    if ($Enabled -and -not (Read-LbLibrary)) { throw 'There is no game library yet.' }
+    $lib = Read-LbLibrary
+    if (-not $Enabled -and $lib -and $lib.EditingBy -eq $i.Name) { throw "'$($i.Name)' is editing the library: finish the edit first." }
+    $i | Add-Member -NotePropertyName Library -NotePropertyValue $Enabled -Force
+    Save-LbInstance $i
+    if (-not $Enabled -and (Get-LbLiteVmState $i.VmId) -eq 'Off') { Remove-Item (Join-Path (Get-LbInstanceDir $i.Name) 'library.*') -Force -ErrorAction SilentlyContinue }
+    Write-LbInfo $(if ($Enabled) { "'$($i.Name)' will have the game library (G:) from its next start." } else { "'$($i.Name)' will no longer have the game library." })
+}
+
+function Enter-LumenBoxLibraryEdit {
+    <# The user (off) gets the library itself, writable, at its next start: what it installs there goes to everyone. #>
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    $lib = Read-LbLibrary
+    if (-not $lib) { throw 'There is no game library yet.' }
+    if ($lib.EditingBy) { throw "'$($lib.EditingBy)' is already editing the library." }
+    Assert-LbInstanceOff $i
+    $on = @(Get-LbAllInstances | Where-Object { $_.Name -ne $i.Name -and (Test-LbUsesLibrary $_) -and (Get-LbLiteVmState $_.VmId) -ne 'Off' } | ForEach-Object Name)
+    if ($on) { throw "Shut down first the other users that have the library: $($on -join ', ')." }
+    if (-not (Test-LbUsesLibrary $i)) { $i | Add-Member -NotePropertyName Library -NotePropertyValue $true -Force; Save-LbInstance $i }
+    $lib.EditingBy = $i.Name
+    Save-LbLibrary $lib
+    Write-LbInfo "'$($i.Name)' edits the library: start it, install or update the games on G: and shut it down. The other users start without the library meanwhile."
+}
+
+function Exit-LumenBoxLibraryEdit {
+    <# Ends the edit (the editing user off): the other users get the new library at their next start. #>
+    [CmdletBinding()] param()
+    Assert-LbAdmin
+    $lib = Read-LbLibrary
+    if (-not $lib -or -not $lib.EditingBy) { throw 'Nobody is editing the library.' }
+    try { $ed = Read-LbInstance $lib.EditingBy } catch { $ed = $null }
+    if ($ed -and (Get-LbLiteVmState $ed.VmId) -ne 'Off') { throw "Shut down '$($ed.Name)' first, so everything it wrote reaches the library." }
+    $lib.EditingBy = $null
+    $lib.Version = [int]$lib.Version + 1
+    Save-LbLibrary $lib
+    Write-LbInfo 'Library edit finished: the users get the new games at their next start.'
+}
+
+function Get-LbLibraryAttachment {
+    <# Disk the user's VM gets as its second disk (the library), or $null. Its own differencing disk is (re)made when the library changed. #>
+    param($Instance)
+    if (-not (Test-LbUsesLibrary $Instance)) { return $null }
+    $lib = Read-LbLibrary
+    if (-not $lib) { Write-Warning 'This user has the game library, but it no longer exists.'; return $null }
+    $p = Get-LbLibraryPaths
+    if ($lib.EditingBy -eq $Instance.Name) { return $p.Vhd }
+    $dir = Get-LbInstanceDir $Instance.Name
+    $child = Join-Path $dir 'library.vhdx'; $ver = Join-Path $dir 'library.version'
+    if ($lib.EditingBy) {
+        Write-Warning "'$($lib.EditingBy)' is editing the game library: '$($Instance.Name)' starts without it."
+        return $null
+    }
+    $have = if (Test-Path $ver) { (Get-Content $ver -Raw).Trim() } else { '' }
+    if (-not (Test-Path $child) -or $have -ne [string]$lib.Version) {
+        Remove-Item $child -Force -ErrorAction SilentlyContinue
+        New-VHD -Path $child -ParentPath $p.Vhd -Differencing | Out-Null
+        Set-Content $ver ([string]$lib.Version) -Encoding ASCII
+    }
+    $child
+}
+
+# --- Limits ---
+
+function Set-LumenBoxLimits {
+    <#
+        CPU limits of a user: CpuLimit = % of each of its CPUs it can use (10-100) and CpuPriority (Low, Normal, High) against the
+        others when the PC is busy. They apply at its next start (and also right away if the HCS of this Windows allows it).
+        The shared GPU (GPU-PV) has no limit: Windows shares it among the users like among programs.
+    #>
+    [CmdletBinding()] param(
+        [Parameter(Mandatory)][string]$Name,
+        [ValidateRange(10, 100)][int]$CpuLimit = 100,
+        [ValidateSet('Low', 'Normal', 'High')][string]$CpuPriority = 'Normal'
+    )
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Limits are only available for light VMs.' }
+    $i | Add-Member -NotePropertyName CpuLimit -NotePropertyValue $CpuLimit -Force
+    $i | Add-Member -NotePropertyName CpuPriority -NotePropertyValue $CpuPriority -Force
+    Save-LbInstance $i
+    $now = $false
+    if ((Get-LbLiteVmState $i.VmId) -eq 'Running') { $now = Update-LbLiteCpuLimits $i }
+    Write-LbInfo "Limits of '$($i.Name)': $CpuLimit % of CPU, priority $CpuPriority$(if (-not $now -and (Get-LbLiteVmState $i.VmId) -eq 'Running') { ' (from its next start)' })."
+    $now
+}
+
+function Get-LbCpuWeight { param($Instance) switch ([string]$Instance.CpuPriority) { 'Low' { 30 } 'High' { 400 } default { 100 } } }
+function Get-LbCpuLimit { param($Instance) if ($Instance.PSObject.Properties.Name -contains 'CpuLimit' -and $Instance.CpuLimit) { [int]$Instance.CpuLimit } else { 100 } }
+
+function Update-LbLiteCpuLimits {
+    <# Applies CpuLimit and CpuPriority to a running VM. $false if HCS doesn't allow changing them on the fly. #>
+    param($Instance)
+    Add-LbHcsType
+    $req = ConvertTo-LbJson ([ordered]@{
+        ResourcePath = 'VirtualMachine/ComputeTopology/Processor/CpuLimits'; RequestType = 'Update'
+        Settings     = [ordered]@{ Limit = [uint64](Get-LbCpuLimit $Instance) * 1000; Weight = [uint64](Get-LbCpuWeight $Instance) }
+    })
+    try { [void][LbHcs]::Modify([string]$Instance.VmId, $req, 30000); $true }
+    catch { Write-Verbose "CPU limits on the fly: $(Get-LbErrorText $_)"; $false }
+}
+
 Export-ModuleMember -Function @(
     'Get-LumenBoxConfig', 'Test-LumenBoxHost', 'Initialize-LumenBoxHost', 'Uninstall-LumenBoxHost', 'New-LumenBoxZygote',
     'New-LumenBox', 'Get-LumenBox', 'Start-LumenBox', 'Stop-LumenBox', 'Reset-LumenBox', 'Remove-LumenBox',
     'Get-LumenBoxCredential', 'Invoke-LumenBoxCommand', 'Enter-LumenBox', 'Connect-LumenBox',
     'Update-LumenBoxGpuDriver', 'Update-LumenBoxGuest', 'Optimize-LumenBoxMemory', 'Install-LumenBoxAudio', 'Resize-LumenBoxDisk', 'Set-LumenBoxPort', 'Set-LumenBoxResources',
-    'Invoke-LumenBoxRescue', 'Get-LumenBoxWarp', 'Set-LumenBoxWarp', 'Enable-LumenBoxRemote', 'Disable-LumenBoxRemote'
+    'Invoke-LumenBoxRescue', 'Get-LumenBoxWarp', 'Set-LumenBoxWarp', 'Enable-LumenBoxRemote', 'Disable-LumenBoxRemote',
+    'Get-LumenBoxSnapshot', 'New-LumenBoxSnapshot', 'Restore-LumenBoxSnapshot', 'Remove-LumenBoxSnapshot',
+    'Get-LumenBoxTemplate', 'New-LumenBoxTemplate', 'Remove-LumenBoxTemplate', 'Backup-LumenBox',
+    'Get-LumenBoxLibrary', 'New-LumenBoxLibrary', 'Remove-LumenBoxLibrary', 'Set-LumenBoxLibrary', 'Enter-LumenBoxLibraryEdit', 'Exit-LumenBoxLibraryEdit',
+    'Set-LumenBoxLimits'
 )

@@ -700,6 +700,71 @@ function Clear-LbSecrets {
     [IO.File]::WriteAllText($ConfigFile, ($j | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 }
 
+function Update-LbCloneIdentity {
+    <#
+        A clone, a user made from a template or a restored backup starts with another user's installed Windows. On its first start it
+        takes its own identity once: its network, a computer name, a new Sunshine (its own certificate and ID, no paired devices:
+        Moonlight would mix it up with the original) and no Cloudflare WARP registration. Returns $true if it has to restart.
+    #>
+    if (-not ($cfg.PSObject.Properties.Name -contains 'CloneId') -or -not $cfg.CloneId) { return $false }
+    $marker = Join-Path $Root 'clone.done'
+    if ((Test-Path $marker) -and (Get-Content $marker -Raw).Trim() -eq $cfg.CloneId) { return $false }
+    Log "New identity: '$($cfg.Name)' (copy of another user)."
+    Set-LbNetwork
+    $exe = Find-LbSunshineExe
+    if ($exe -and $cfg.SunshinePassword) {
+        $sunDir = Split-Path $exe
+        $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
+        if ($svc) { Stop-Service $svc.Name -Force -ErrorAction SilentlyContinue }
+        Get-Process sunshine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        # Its state (unique ID and paired devices) and its certificate: Sunshine makes new ones when it starts.
+        foreach ($f in 'config\sunshine_state.json', 'config\credentials\cacert.pem', 'config\credentials\cakey.pem') {
+            Remove-Item (Join-Path $sunDir $f) -Force -ErrorAction SilentlyContinue
+        }
+        [void](Set-LbSunshineConf (Join-Path $sunDir 'config\sunshine.conf'))
+        Push-Location $sunDir
+        $null = & $exe --creds $cfg.SunshineUser $cfg.SunshinePassword 2>&1
+        Pop-Location
+        if ($svc) { Start-Service $svc.Name -ErrorAction SilentlyContinue }
+        Log 'Sunshine: new identity, no paired devices.'
+    }
+    $warp = 'C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe'
+    if (Test-Path $warp) {
+        & $warp --accept-tos registration delete 2>&1 | Out-Null
+        Log 'Cloudflare WARP: registration of the original removed (turn on "Play with friends" again if you want it).'
+    }
+    # The WinRM certificate keeps the original's name: a new one with this user's name.
+    Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -like 'CN=LumenBox-*' -and $_.Subject -ne "CN=LumenBox-$($cfg.Name)" } | Remove-Item -ErrorAction SilentlyContinue
+    Get-ChildItem WSMan:\localhost\Listener -ErrorAction SilentlyContinue | Where-Object { $_.Keys -contains 'Transport=HTTPS' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    Clear-LbSecrets
+    Set-Content -Path $marker -Value $cfg.CloneId
+    $restart = $false
+    if ($cfg.ComputerName -and $env:COMPUTERNAME -ne $cfg.ComputerName) {
+        Rename-Computer -NewName $cfg.ComputerName -Force -ErrorAction SilentlyContinue
+        Log "Computer name: $($cfg.ComputerName) (after restarting)."
+        $restart = $true
+    }
+    $restart
+}
+
+function Set-LbLibraryDrive {
+    # Shared game library (second disk, "LumenBox Games"): online, writable and always as G:, so Steam and the other launchers
+    # find their library in the same place on every user.
+    Get-Disk -ErrorAction SilentlyContinue | Where-Object { $_.Number -ne 0 -and ($_.IsOffline -or $_.IsReadOnly) } | ForEach-Object {
+        Set-Disk -Number $_.Number -IsOffline $false -ErrorAction SilentlyContinue
+        Set-Disk -Number $_.Number -IsReadOnly $false -ErrorAction SilentlyContinue
+    }
+    $vol = Get-Volume -ErrorAction SilentlyContinue | Where-Object FileSystemLabel -eq 'LumenBox Games' | Select-Object -First 1
+    if (-not $vol -or $vol.DriveLetter -eq 'G') { return }
+    if (Get-Volume -DriveLetter G -ErrorAction SilentlyContinue) { Log 'Game library: G: is taken, it keeps its letter.'; return }
+    $part = Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.AccessPaths -contains $vol.Path } | Select-Object -First 1
+    if ($part) {
+        if ($part.DriveLetter) { Set-Partition -InputObject $part -NewDriveLetter G -ErrorAction SilentlyContinue }
+        else { Add-PartitionAccessPath -InputObject $part -AccessPath 'G:\' -ErrorAction SilentlyContinue }
+        Log 'Game library: G:.'
+    }
+}
+
 function Set-LbPreviewFirewall {
     # Thumbnail for the PC app (LumenShot.exe, TCP 47100): only the PC (192.168.251.1) can ask for it, not the other users.
     $exe = Join-Path $Root 'LumenShot.exe'
@@ -912,6 +977,13 @@ try {
     elseif ($Stage -eq 'Boot') {
         # Install-LbVirtualAudio here too: that way users created before audio get it with Update-LumenBoxGuest.
         if (Test-Path $DoneFile) {
+            if (Update-LbCloneIdentity) {
+                Enable-LbRemoting
+                Log 'Restarting to take the new computer name...'
+                Restart-Computer -Force
+                return
+            }
+            Set-LbLibraryDrive
             Enable-LbRemoting; Install-LbVirtualAudio; Update-LbVddModes; Update-LbSunshineConf; Register-LbDisplayStage
             Update-LbBootTask
             Set-LbNoRecovery

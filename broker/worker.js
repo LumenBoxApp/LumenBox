@@ -18,6 +18,8 @@
 //   ACCOUNT_ID, ORG                      text
 //   API_TOKEN, ENROLL_ID, ENROLL_SECRET  secrets
 //   RL (optional)                        rate limiting binding for POST /v1/group
+//   LINKS (optional)                     KV namespace for invitation links (/i/<id>): the invitation for 7 days
+//                                        and the friend program (always the same .exe, stored once per version)
 
 const VERSION = 1;
 const RULE_PREFIX = 'LumenBox group ';
@@ -34,7 +36,11 @@ export default {
     try {
       const url = new URL(request.url);
       if (request.method === 'GET' && url.pathname === '/v1/info')
-        return json({ ok: true, version: VERSION, org: env.ORG });
+        return json({ ok: true, version: VERSION, org: env.ORG, links: !!env.LINKS });
+      // Invitation links: the page the friend opens, and the .zip it downloads.
+      const page = url.pathname.match(/^\/i\/([0-9a-f]{32})(\/download)?$/);
+      if (request.method === 'GET' && page) return await (page[2] ? linkZip(env, page[1]) : linkPage(request, env, page[1]));
+      if (request.method === 'PUT' && url.pathname === '/v1/exe') return await uploadExe(request, env);
       if (request.method !== 'POST') return fail(404, 'Not found.');
       const body = await readBody(request);
       switch (url.pathname) {
@@ -42,6 +48,7 @@ export default {
         case '/v1/join': return await join(env, body);
         case '/v1/leave': return await leave(env, body);
         case '/v1/members': return await members(env, body);
+        case '/v1/link': return await createLink(env, body);
         default: return fail(404, 'Not found.');
       }
     } catch (e) {
@@ -52,7 +59,7 @@ export default {
   },
 };
 
-// ---------- operaciones ----------
+// ---------- operations ----------
 
 async function createGroup(request, env) {
   if (env.RL) {
@@ -128,6 +135,7 @@ async function leave(env, b) {
   if (!ip && !tag) throw new HttpError(400, 'Missing ip or tag.');
   const ban = tag !== null && b.ban === true;
   const { rule, meta, ips } = await openGroup(env, b);
+  if (ban) await deleteLink(env, b.groupId, tag);   // its link stops working too
   const m = { ...(meta.m || {}) };
   const out = ips.filter(x => x === ip || (tag && m[x] === tag));
   const banned = meta.b || [];
@@ -146,6 +154,184 @@ async function members(env, b) {
   const { meta, ips } = await openGroup(env, b);
   const m = meta.m || {};
   return json({ ok: true, ips, tags: Object.fromEntries(ips.filter(x => m[x]).map(x => [x, m[x]])) });
+}
+
+
+// ---------- invitation links ----------
+//
+// The app uploads the invitation (.lumenbox text, a few hundred bytes) and gets https://<broker>/i/<id>. Whoever opens it
+// downloads a .zip with "LumenBox Friend.exe" (always the same program: stored once per version, by its SHA-256) and the
+// invitation, built on the fly. The link lives until the invitation expires, and is deleted when the owner removes it
+// (leave with ban, below).
+
+const LINK_MAX_DAYS = 7;
+const EXE_MAX = 4 * 1024 * 1024;
+
+function needLinks(env) {
+  if (!env.LINKS) throw new HttpError(501, 'This broker has no invitation links (KV namespace missing).');
+}
+
+// PUT /v1/exe, headers X-Group, X-Secret and X-Sha256, body = the .exe. Only groups can upload it.
+async function uploadExe(request, env) {
+  needLinks(env);
+  await openGroup(env, { groupId: request.headers.get('X-Group') || '', groupSecret: request.headers.get('X-Secret') || '' });
+  const hash = str(request.headers.get('X-Sha256') || '', 64, /^[0-9a-f]{64}$/, 'sha256');
+  const len = +(request.headers.get('Content-Length') || 0);
+  if (len > EXE_MAX) throw new HttpError(413, 'File too large.');
+  const data = new Uint8Array(await request.arrayBuffer());
+  if (data.length > EXE_MAX || data.length < 1024) throw new HttpError(400, 'Invalid file.');
+  if (data[0] !== 0x4d || data[1] !== 0x5a) throw new HttpError(400, 'It is not a program.');
+  const real = await sha256Bytes(data);
+  if (real !== hash) throw new HttpError(400, 'The SHA-256 does not match.');
+  await env.LINKS.put('exe:' + hash, data, { metadata: { crc: crc32(data), size: data.length } });
+  return json({ ok: true });
+}
+
+// POST /v1/link {groupId, groupSecret, tag: "inv:<id>", invite, file, friend, machine, owner, expires, exe: sha256}
+async function createLink(env, b) {
+  needLinks(env);
+  await openGroup(env, b);
+  const tag = str(b.tag, 40, /^inv:[a-z0-9_-]{1,32}$/, 'tag');
+  const invite = str(b.invite, 3000, /^[\s\S]*#LUMENBOX-INVITE-V1#[A-Za-z0-9+/=]+#END#[\s\S]*$/, 'invite');
+  const file = str(b.file, 120, /^[^\\/:*?"<>|\x00-\x1f]+\.lumenbox$/, 'file');
+  const exe = str(b.exe, 64, /^[0-9a-f]{64}$/, 'exe');
+  const text = (v, name) => str(v, 60, /^[^<>\x00-\x1f]{1,60}$/, name);
+  const friend = text(b.friend, 'friend'), machine = text(b.machine, 'machine'), owner = text(b.owner, 'owner');
+  const expires = Date.parse(b.expires);
+  const now = Date.now();
+  if (!(expires > now + 60000)) throw new HttpError(400, 'The invitation has already expired.');
+  const until = Math.min(expires, now + LINK_MAX_DAYS * 86400000);
+  if (!(await env.LINKS.get('exe:' + exe, { type: 'stream' }))) return json({ ok: false, needExe: true, error: 'Upload the program first.' }, 409);
+  const id = randomHex(16);
+  const expiration = Math.floor(until / 1000);
+  await env.LINKS.put('link:' + id, JSON.stringify({ invite, file, exe, friend, machine, owner, expires: new Date(until).toISOString() }), { expiration });
+  // So "Remove access" can find it: one link per invitation.
+  const idx = `tag:${b.groupId}:${tag}`;
+  const old = await env.LINKS.get(idx);
+  if (old) await env.LINKS.delete('link:' + old);
+  await env.LINKS.put(idx, id, { expiration });
+  return json({ ok: true, id, expires: new Date(until).toISOString() });
+}
+
+async function deleteLink(env, groupId, tag) {
+  if (!env.LINKS || !tag.startsWith('inv:')) return;
+  const idx = `tag:${groupId}:${tag}`;
+  const id = await env.LINKS.get(idx);
+  if (id) await env.LINKS.delete('link:' + id);
+  await env.LINKS.delete(idx);
+}
+
+const PAGE_TEXT = {
+  en: { title: '{owner} invites you to play', lead: '{owner} invites you to play on “{machine}” with Moonlight, from your home.', step1: 'Download the invitation (a .zip, Windows).', step2: 'Right-click the .zip → “Extract All”, and open “LumenBox Friend” from the extracted folder. It installs and sets up everything by itself.', button: 'Download', until: 'This link works until {date}.', gone: 'This invitation no longer exists: it expired or {owner} removed it. Ask for a new one.', gone0: 'This invitation no longer exists: it expired or was removed. Ask for a new one.', smart: 'If Windows warns about an unknown program, click “More info” → “Run anyway”.' },
+  es: { title: '{owner} te invita a jugar', lead: '{owner} te invita a jugar en «{machine}» con Moonlight, desde tu casa.', step1: 'Descarga la invitación (un .zip, para Windows).', step2: 'Clic derecho en el .zip → «Extraer todo», y abre «LumenBox Friend» desde la carpeta extraída. Instala y configura todo solo.', button: 'Descargar', until: 'Este enlace funciona hasta el {date}.', gone: 'Esta invitación ya no existe: caducó o {owner} la quitó. Pide una nueva.', gone0: 'Esta invitación ya no existe: caducó o la quitaron. Pide una nueva.', smart: 'Si Windows avisa de un programa desconocido, pulsa «Más información» → «Ejecutar de todas formas».' },
+  pt: { title: '{owner} convida você para jogar', lead: '{owner} convida você para jogar em “{machine}” com o Moonlight, da sua casa.', step1: 'Baixe o convite (um .zip, para Windows).', step2: 'Clique com o botão direito no .zip → “Extrair tudo” e abra “LumenBox Friend” na pasta extraída. Ele instala e configura tudo sozinho.', button: 'Baixar', until: 'Este link funciona até {date}.', gone: 'Este convite não existe mais: expirou ou {owner} o removeu. Peça um novo.', gone0: 'Este convite não existe mais: expirou ou foi removido. Peça um novo.', smart: 'Se o Windows avisar sobre um programa desconhecido, clique em “Mais informações” → “Executar assim mesmo”.' },
+  fr: { title: '{owner} vous invite à jouer', lead: '{owner} vous invite à jouer sur « {machine} » avec Moonlight, depuis chez vous.', step1: 'Téléchargez l’invitation (un .zip, pour Windows).', step2: 'Clic droit sur le .zip → « Extraire tout », puis ouvrez « LumenBox Friend » dans le dossier extrait. Il installe et configure tout seul.', button: 'Télécharger', until: 'Ce lien fonctionne jusqu’au {date}.', gone: 'Cette invitation n’existe plus : elle a expiré ou {owner} l’a retirée. Demandez-en une nouvelle.', gone0: 'Cette invitation n’existe plus : elle a expiré ou a été retirée. Demandez-en une nouvelle.', smart: 'Si Windows signale un programme inconnu, cliquez sur « Informations complémentaires » → « Exécuter quand même ».' },
+  de: { title: '{owner} lädt dich zum Spielen ein', lead: '{owner} lädt dich ein, von zu Hause aus mit Moonlight auf „{machine}“ zu spielen.', step1: 'Lade die Einladung herunter (eine .zip, für Windows).', step2: 'Rechtsklick auf die .zip → „Alle extrahieren“ und „LumenBox Friend“ im entpackten Ordner öffnen. Es installiert und richtet alles selbst ein.', button: 'Herunterladen', until: 'Dieser Link funktioniert bis {date}.', gone: 'Diese Einladung gibt es nicht mehr: Sie ist abgelaufen oder {owner} hat sie entfernt. Bitte um eine neue.', gone0: 'Diese Einladung gibt es nicht mehr: Sie ist abgelaufen oder wurde entfernt. Bitte um eine neue.', smart: 'Wenn Windows vor einem unbekannten Programm warnt, klicke auf „Weitere Informationen“ → „Trotzdem ausführen“.' },
+  ru: { title: '{owner} приглашает вас поиграть', lead: '{owner} приглашает вас играть на «{machine}» через Moonlight из дома.', step1: 'Скачайте приглашение (.zip, для Windows).', step2: 'Щёлкните .zip правой кнопкой → «Извлечь все» и откройте «LumenBox Friend» из распакованной папки. Он сам всё установит и настроит.', button: 'Скачать', until: 'Ссылка действует до {date}.', gone: 'Этого приглашения больше нет: оно истекло или {owner} его удалил(а). Попросите новое.', gone0: 'Этого приглашения больше нет: оно истекло или было удалено. Попросите новое.', smart: 'Если Windows предупредит о неизвестной программе, нажмите «Подробнее» → «Выполнить в любом случае».' },
+  zh: { title: '{owner} 邀请你一起玩', lead: '{owner} 邀请你在家里用 Moonlight 玩“{machine}”。', step1: '下载邀请（Windows 用的 .zip）。', step2: '右键单击 .zip → “全部解压缩”，然后在解压出的文件夹中打开“LumenBox Friend”。它会自动安装并设置好一切。', button: '下载', until: '此链接有效期至 {date}。', gone: '此邀请已不存在：已过期或已被 {owner} 删除。请向对方要一个新的。', gone0: '此邀请已不存在：已过期或已被删除。请向对方要一个新的。', smart: '如果 Windows 提示未知程序，请点击“更多信息”→“仍要运行”。' },
+};
+
+function pickLang(request) {
+  for (const part of (request.headers.get('Accept-Language') || '').split(',')) {
+    const c = part.split(';')[0].trim().slice(0, 2).toLowerCase();
+    if (PAGE_TEXT[c]) return c;
+  }
+  return 'en';
+}
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fill = (t, v) => t.replace(/\{(\w+)\}/g, (_, k) => esc(v[k] ?? ''));
+
+async function linkPage(request, env, id) {
+  const lang = pickLang(request);
+  const T = PAGE_TEXT[lang];
+  const rec = env.LINKS ? await env.LINKS.get('link:' + id, { type: 'json' }) : null;
+  const head = `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>LumenBox</title><style>
+body{margin:0;background:#070912;color:#EAF0FF;font:16px/1.5 "Segoe UI",system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
+main{max-width:520px;margin:24px;padding:28px;border-radius:18px;background:#0E1220;border:1px solid #222A44}
+h1{font-size:22px;margin:0 0 8px}.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#1EE8FF,#9B4DFF);margin-bottom:14px}
+p{color:#8A93B2;margin:8px 0}ol{padding-left:20px;margin:14px 0}li{margin:6px 0}
+a.btn{display:inline-block;margin:12px 0;padding:12px 22px;border-radius:12px;background:linear-gradient(90deg,#1EE8FF,#9B4DFF);color:#fff;font-weight:600;text-decoration:none}
+small{color:#5A6384}</style></head><body><main><div class="logo"></div>`;
+  if (!rec) return new Response(head + `<h1>LumenBox</h1><p>${esc(T.gone0)}</p></main></body></html>`, { status: 404, headers: htmlHeaders() });
+  const date = new Date(rec.expires).toLocaleString(lang === 'zh' ? 'zh-CN' : lang, { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
+  const v = { owner: rec.owner, machine: rec.machine, date };
+  return new Response(head + `<h1>${fill(T.title, v)}</h1><p>${fill(T.lead, v)}</p><ol><li>${esc(T.step1)}</li><li>${esc(T.step2)}</li></ol>` +
+    `<a class="btn" href="/i/${id}/download">${esc(T.button)}</a><p><small>${esc(T.smart)}</small></p><p><small>${fill(T.until, v)}</small></p></main></body></html>`,
+    { headers: htmlHeaders() });
+}
+
+function htmlHeaders() {
+  return { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+           'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" };
+}
+
+async function linkZip(env, id) {
+  needLinks(env);
+  const rec = await env.LINKS.get('link:' + id, { type: 'json' });
+  if (!rec) return new Response('This invitation no longer exists.', { status: 404 });
+  const { value: exe, metadata } = await env.LINKS.getWithMetadata('exe:' + rec.exe, { type: 'arrayBuffer' });
+  if (!exe) return new Response('The program is missing on the broker.', { status: 500 });
+  const inv = new TextEncoder().encode(rec.invite);
+  const zip = storedZip([
+    { name: 'LumenBox Friend.exe', data: new Uint8Array(exe), crc: metadata && metadata.crc },
+    { name: rec.file, data: inv },
+  ]);
+  const name = `LumenBox - ${rec.machine}.zip`.replace(/[^\w .()-]/g, '_');
+  return new Response(zip, { headers: {
+    'Content-Type': 'application/zip', 'Cache-Control': 'no-store',
+    'Content-Disposition': `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(`LumenBox - ${rec.machine}.zip`)}`,
+  } });
+}
+
+// .zip without compression (method 0: "stored"), names in UTF-8.
+function storedZip(files) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  const now = new Date();
+  const time = (now.getUTCHours() << 11) | (now.getUTCMinutes() << 5) | (now.getUTCSeconds() >> 1);
+  const date = ((now.getUTCFullYear() - 1980) << 9) | ((now.getUTCMonth() + 1) << 5) | now.getUTCDate();
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const crc = f.crc !== undefined && f.crc !== null ? f.crc : crc32(f.data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true); local.setUint16(8, 0, true);
+    local.setUint16(10, time, true); local.setUint16(12, date, true); local.setUint32(14, crc, true);
+    local.setUint32(18, f.data.length, true); local.setUint32(22, f.data.length, true); local.setUint16(26, name.length, true); local.setUint16(28, 0, true);
+    parts.push(new Uint8Array(local.buffer), name, f.data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+    c.setUint16(12, time, true); c.setUint16(14, date, true); c.setUint32(16, crc, true); c.setUint32(20, f.data.length, true); c.setUint32(24, f.data.length, true);
+    c.setUint16(28, name.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + f.data.length;
+  }
+  const cdSize = central.reduce((n, p) => n + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  const all = [...parts, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+  let pos = 0;
+  for (const p of all) { out.set(p, pos); pos += p.length; }
+  return out;
+}
+
+let CRC_TABLE = null;
+function crc32(data) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c >>> 0; }
+  }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < data.length; i++) crc = CRC_TABLE[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function sha256Bytes(data) {
+  const d = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
 
 // ---------- groups (Gateway rules) ----------

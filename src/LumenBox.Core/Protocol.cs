@@ -85,6 +85,132 @@ public static class Commands
     /// (folder, VM, network, firewall) doesn't change.
     /// </summary>
     public const string Rename = "rename";
+
+    // ── Disks: snapshots, templates, clones and backups ──
+    /// <summary>Saves the current state of a user's disk (Name, Label). If it is running, it shuts it down cleanly and starts it again.</summary>
+    public const string Snapshot = "snapshot";
+    /// <summary>Goes back to a snapshot (Name, SnapshotId, SaveCurrent: take one of the current state first).</summary>
+    public const string SnapshotRestore = "snapshot-restore";
+    /// <summary>Deletes a snapshot (Name, SnapshotId), merging it into the next one.</summary>
+    public const string SnapshotDelete = "snapshot-delete";
+    /// <summary>A user's snapshots (Name). Message holds a JSON list of <see cref="SnapshotInfo"/>.</summary>
+    public const string Snapshots = "snapshots";
+    /// <summary>Saves a user's disk as a template (Name, Template = its id, Label).</summary>
+    public const string Template = "template";
+    /// <summary>Deletes a template (Template). Refused while a user comes from it.</summary>
+    public const string TemplateDelete = "template-delete";
+    /// <summary>All the templates. Message holds a JSON list of <see cref="TemplateInfo"/>.</summary>
+    public const string Templates = "templates";
+    /// <summary>Backs a user up into a folder (Name, BackupPath, Portable + BackupPassword).</summary>
+    public const string Backup = "backup";
+    /// <summary>What a backup folder holds (BackupPath). Message holds a JSON <see cref="BackupInfo"/>.</summary>
+    public const string BackupInfo = "backup-info";
+
+    // ── Limits, game library and starting on demand ──
+    /// <summary>CPU limit (CpuLimit, 10-100 %) and priority (CpuPriority: Low, Normal, High) of a user (Name).</summary>
+    public const string Limits = "limits";
+    /// <summary>Gives a user (Name) the shared game library or takes it away (Enabled).</summary>
+    public const string Library = "library";
+    /// <summary>Creates the shared game library (SizeGB).</summary>
+    public const string LibraryCreate = "library-create";
+    /// <summary>Deletes the shared game library.</summary>
+    public const string LibraryDelete = "library-delete";
+    /// <summary>Starts a user (Name, off) with the library writable, to install or update games.</summary>
+    public const string LibraryEdit = "library-edit";
+    /// <summary>Finishes editing the library (Name = the editing user): shuts it down and the new library goes to everyone.</summary>
+    public const string LibraryDone = "library-done";
+    /// <summary>
+    /// Starting on demand (Name, Enabled: Moonlight's Wake-on-LAN starts it) and shutting down when idle
+    /// (IdleMinutes: 0 = never; it shuts down after that long on with nobody playing).
+    /// </summary>
+    public const string OnDemand = "on-demand";
+    /// <summary>Usage of the last hours (Name). Message holds a JSON list of <see cref="HistoryPoint"/>.</summary>
+    public const string History = "history";
+    /// <summary>Web panel: Enabled, WebPort, WebPassword (empty = keep the current one).</summary>
+    public const string WebPanel = "web-panel";
+}
+
+/// <summary>A snapshot of a user's disk.</summary>
+public sealed class SnapshotInfo
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+    /// <summary>What it takes on the PC's disk.</summary>
+    public double? SizeGB { get; set; }
+    /// <summary>The user's current disk comes from this one (the last one it took or went back to).</summary>
+    public bool Current { get; set; }
+}
+
+/// <summary>A template to create users from.</summary>
+public sealed class TemplateInfo
+{
+    public string Name { get; set; } = "";
+    public string Label { get; set; } = "";
+    /// <summary>User it was made from.</summary>
+    public string? Source { get; set; }
+    public DateTime CreatedUtc { get; set; }
+    public int? MemoryGB { get; set; }
+    public int? Cpu { get; set; }
+    public int? DiskGB { get; set; }
+    public double? SizeGB { get; set; }
+    /// <summary>Users created from it.</summary>
+    public List<string> Users { get; set; } = new();
+}
+
+/// <summary>What a backup folder holds (backup.json).</summary>
+public sealed class BackupInfo
+{
+    public string Name { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+    /// <summary>It carries the whole Windows (it can go to another PC) and needs its password.</summary>
+    public bool Portable { get; set; }
+    public string? Machine { get; set; }
+    public int? MemoryGB { get; set; }
+    public int? Cpu { get; set; }
+    public double? SizeGB { get; set; }
+}
+
+/// <summary>The shared game library.</summary>
+public sealed class LibraryInfo
+{
+    public int SizeGB { get; set; }
+    /// <summary>What it takes on the PC's disk.</summary>
+    public double? FileGB { get; set; }
+    public int Version { get; set; }
+    /// <summary>User that is installing games on it (null = nobody).</summary>
+    public string? EditingBy { get; set; }
+    public List<string> Users { get; set; } = new();
+}
+
+/// <summary>A point of the usage history (one every 10 s).</summary>
+public sealed class HistoryPoint
+{
+    public DateTime T { get; set; }
+    public double? Cpu { get; set; }
+    public double? Gpu { get; set; }
+    public long? RamMB { get; set; }
+    public bool Playing { get; set; }
+}
+
+/// <summary>Someone is playing on the user through Sunshine.</summary>
+public sealed class StreamStatus
+{
+    public DateTime? SinceUtc { get; set; }
+    public string? App { get; set; }
+    public string? Resolution { get; set; }
+    public int? Fps { get; set; }
+}
+
+/// <summary>The web panel (manage the users from the phone).</summary>
+public sealed class WebPanelInfo
+{
+    public bool Enabled { get; set; }
+    public int Port { get; set; }
+    public bool HasPassword { get; set; }
+    /// <summary>Addresses it can be opened at on the home network.</summary>
+    public List<string> Urls { get; set; } = new();
+    public string? Error { get; set; }
 }
 
 /// <summary>What the invitation carries (besides the names of the friend and of who invites, which the app adds).</summary>
@@ -186,6 +312,33 @@ public sealed class PipeRequest
     public string? WarpClientSecret { get; set; }
     /// <summary>Only for rename.</summary>
     public string? DisplayName { get; set; }
+    /// <summary>snapshot and template: name to show.</summary>
+    public string? Label { get; set; }
+    /// <summary>snapshot-restore and snapshot-delete.</summary>
+    public string? SnapshotId { get; set; }
+    /// <summary>snapshot-restore: take a snapshot of the current state first.</summary>
+    public bool? SaveCurrent { get; set; }
+    /// <summary>create (from a template), template and template-delete.</summary>
+    public string? Template { get; set; }
+    /// <summary>create: as a copy of this user.</summary>
+    public string? CloneFrom { get; set; }
+    /// <summary>create (restore a backup), backup (folder to save it in) and backup-info.</summary>
+    public string? BackupPath { get; set; }
+    /// <summary>backup (portable) and create from a portable backup.</summary>
+    public string? BackupPassword { get; set; }
+    /// <summary>backup: the whole Windows, to take it to another PC.</summary>
+    public bool? Portable { get; set; }
+    /// <summary>library-create.</summary>
+    public int? SizeGB { get; set; }
+    /// <summary>limits: % of CPU (10-100).</summary>
+    public int? CpuLimit { get; set; }
+    /// <summary>limits: Low, Normal or High.</summary>
+    public string? CpuPriority { get; set; }
+    /// <summary>on-demand: minutes with nobody playing before shutting down (0 = never).</summary>
+    public int? IdleMinutes { get; set; }
+    /// <summary>web-panel.</summary>
+    public int? WebPort { get; set; }
+    public string? WebPassword { get; set; }
 
     public PipeRequest() { }
     public PipeRequest(string cmd, string? name = null) { Cmd = cmd; Name = name; }
@@ -230,6 +383,14 @@ public sealed class ListResult
     public bool WarpConfigured { get; set; }
     /// <summary>Playing from outside goes through the LumenBox broker (no Cloudflare account; "Remove access" also cuts the network).</summary>
     public bool WarpBroker { get; set; }
+    /// <summary>The shared game library (null = there is none).</summary>
+    public LibraryInfo? Library { get; set; }
+    /// <summary>Templates there are.</summary>
+    public int TemplateCount { get; set; }
+    public WebPanelInfo? WebPanel { get; set; }
+    /// <summary>Action in progress on the library (create or delete it).</summary>
+    public OperationInfo? LibraryOperation { get; set; }
+    public OperationResult? LibraryLastResult { get; set; }
 }
 
 public static class VmStates
@@ -304,6 +465,28 @@ public sealed class InstanceStatus
     public string? WarpIp { get; set; }
     /// <summary>Friend invitations.</summary>
     public List<InviteInfo> Invites { get; set; } = new();
+
+    /// <summary>% of the CPU it can use (100 = no limit).</summary>
+    public int CpuLimit { get; set; } = 100;
+    /// <summary>Low, Normal or High.</summary>
+    public string CpuPriority { get; set; } = "Normal";
+    /// <summary>It has the shared game library (G:).</summary>
+    public bool Library { get; set; }
+    /// <summary>Template it was created from.</summary>
+    public string? Template { get; set; }
+    public int SnapshotCount { get; set; }
+    /// <summary>Moonlight's Wake-on-LAN starts it.</summary>
+    public bool OnDemand { get; set; }
+    /// <summary>It shuts down after this many minutes with nobody playing (0 = never).</summary>
+    public int IdleMinutes { get; set; }
+    /// <summary>When it will shut down for being idle (null = it won't).</summary>
+    public DateTime? IdleStopUtc { get; set; }
+    /// <summary>Someone is playing (null = nobody, or unknown).</summary>
+    public StreamStatus? Stream { get; set; }
+    /// <summary>Game mode is on: Windows Update paused while playing, and more priority on the PC.</summary>
+    public bool GameMode { get; set; }
+    /// <summary>MAC of its network card (what Moonlight sends Wake-on-LAN to).</summary>
+    public string? Mac { get; set; }
 }
 
 public static class OutdatedParts
@@ -330,6 +513,18 @@ public static class OperationKinds
     public const string Update = "update";
     public const string Remote = "remote";
     public const string RemoteOff = "remote-off";
+    public const string Snapshot = "snapshot";
+    public const string SnapshotRestore = "snapshot-restore";
+    public const string SnapshotDelete = "snapshot-delete";
+    public const string Template = "template";
+    public const string TemplateDelete = "template-delete";
+    public const string Backup = "backup";
+    public const string Limits = "limits";
+    public const string Library = "library";
+    public const string LibraryCreate = "library-create";
+    public const string LibraryDelete = "library-delete";
+    public const string LibraryEdit = "library-edit";
+    public const string LibraryDone = "library-done";
 }
 
 public sealed class OperationInfo

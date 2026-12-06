@@ -22,6 +22,11 @@ Each user is their own fully isolated Windows, in a lightweight virtual machine 
   - That program installs WARP and Moonlight on their PC and pairs by itself, with no ports to open and no PIN to type. Inviting someone who was already paired again also works.
   - No Cloudflare account is needed: a broker (`broker\`) gives each PC its own isolated group in a shared Zero Trust network. “Remove access” takes the friend out of that network.
   - If you prefer your own Zero Trust organization, you set it up once from the same window (or with `Set-LumenBoxWarp`).
+- **Snapshots, templates, copies and backups:** go back to how a user was, create ready-made users from a template, copy a user, or take it to another PC.
+- **Shared game library:** install a game once and every user you choose has it on G:.
+- **Who is playing:** the app, resolution and FPS of each stream, and a button to disconnect it. Usage graphs for the last hours.
+- **On demand:** “Wake PC” in Moonlight starts a user that is off, and users can shut down by themselves when nobody plays. CPU limit and priority per user.
+- **Web panel:** start, shut down and restart users from the phone's browser, at home or through a temporary public link.
 - **Names you like:** change each user's display name with the pencil on its card, without touching its pairing.
 - **Rescue mode:** mouse, keyboard and Ctrl+Alt+Del inside the user even if Moonlight won't connect.
 - **One-click update:** when the PC's NVIDIA driver changes or there are new guest files.

@@ -53,6 +53,7 @@ public static class PipeClient
         if (r.Message is { Length: > 0 } m && m[0] != '{' && m[0] != '[' && request.Cmd != Commands.RescueKey) r.Message = L.Translate(m);
         if (r.List is not { } list) return;
         if (list.SetupLastResult is { } sr) sr.Message = L.Translate(sr.Message);
+        if (list.LibraryLastResult is { } lr0) lr0.Message = L.Translate(lr0.Message);
         foreach (var i in list.Instances)
         {
             if (i.Error is not null) i.Error = L.Translate(i.Error);

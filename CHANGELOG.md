@@ -2,7 +2,23 @@
 
 ## Unreleased
 
-- Fixed: starting two users at the same time right after Windows starts could fail on one of them ("a network with this name already exists"), because both tried to create the users' network.
+### New
+
+- **Snapshots** (“More” → “Snapshots”): save how a user's Windows is now and go back to it later, optionally saving the current state first. Up to 20 per user; each one only takes what changed since the previous one.
+- **Templates and copies:** save a user as a template (“More” → “Save as template”) and create ready-made users from it with “New user”, or make a full copy of a user (“More” → “Make a copy”). Every new user gets its own network, computer name and Sunshine.
+- **Backups:** “More” → “Back up” saves a user in a folder, and “New user” → “Restore a backup” brings it back. A normal backup only takes what differs from this PC's Windows base; a “portable” one carries the whole Windows (protected with a password) to restore it on another PC.
+- **Shared game library:** one disk only for games that the users you choose see as G:. Install a game once (“Install games in the library”) and every one of them has it, without taking the space again.
+- **CPU limit and priority** per user. The GPU can't be limited per user: GPU-PV shares the whole GPU without quotas.
+- **Who is playing:** each card shows the app, resolution, FPS and since when, and “Disconnect” ends the session (it restarts that user's Sunshine).
+- **Start on demand and shut down when idle:** “Wake PC” in Moonlight starts a user that is off (Wake-on-LAN, UDP 9 and 47009), and a user can shut down by itself after some minutes without anyone playing.
+- **Invitation links:** besides the .zip, an invitation is now also a link and a QR code that downloads the same .zip from the broker. “Remove access” also deletes the link.
+- **Web panel:** see your users and start, shut down or restart them from the phone's browser, with a password. At home with the PC's address, and from outside with a temporary Cloudflare link (no ports to open).
+- **Usage graphs:** CPU, GPU and RAM of each user for the last 6 hours, and when someone was playing.
+- **Game mode:** while someone plays, Windows Update is paused inside that user and its VM gets a bit more CPU priority on the PC.
+
+### Fixed
+
+- Starting two users at the same time right after Windows starts could fail on one of them ("a network with this name already exists"), because both tried to create the users' network.
 
 ## 1.0.0 (2026-12-06)
 

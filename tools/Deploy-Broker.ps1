@@ -8,12 +8,14 @@
         and the Gateway proxy (TCP and UDP) turned on.
       - A Cloudflare API token saved in a text file (-ApiTokenFile), with these account permissions:
           Workers Scripts: Edit · Zero Trust: Edit · Access: Service Tokens: Edit · Access: Apps and Policies: Read
+          (and, for invitation links, Workers KV Storage: Edit)
     The script:
       1. creates (only once) the "LumenBox public" service token, which every device enrolls with;
       2. creates the "LumenBox: isolate" Gateway rule, which blocks traffic between WARP devices that are not
          in the same group;
-      3. uploads the Worker with its variables and publishes it at <name>.<your-subdomain>.workers.dev;
-      4. checks /v1/info and says whether the token still has to be allowed in "Device enrollment permissions".
+      3. creates the "lumenbox-links" KV namespace for invitation links;
+      4. uploads the Worker with its variables and publishes it at <name>.<your-subdomain>.workers.dev;
+      5. checks /v1/info and says whether the token still has to be allowed in "Device enrollment permissions".
     It never shows the API token or the service token secret.
 #>
 param(
@@ -93,7 +95,17 @@ if (-not $old) {
     "Rule 'LumenBox: isolate' updated."
 } else { "Rule 'LumenBox: isolate': already existed." }
 
-# 3. Worker
+# 3. KV namespace for the invitation links (optional: without "Workers KV Storage: Edit" the broker works, without links)
+$kvId = $null
+try {
+    $kvs = @(Invoke-Cf GET "/accounts/$acc/storage/kv/namespaces?per_page=100")
+    $kv = $kvs | Where-Object title -eq 'lumenbox-links' | Select-Object -First 1
+    if (-not $kv) { $kv = Invoke-Cf POST "/accounts/$acc/storage/kv/namespaces" @{ title = 'lumenbox-links' }; "KV namespace 'lumenbox-links' created." }
+    else { "KV namespace 'lumenbox-links': already existed." }
+    $kvId = $kv.id
+} catch { "WARNING: no KV namespace ($($_.Exception.Message)): invitation links won't be available. Give the token 'Workers KV Storage: Edit' and deploy again." }
+
+# 4. Worker
 $code = Get-Content (Join-Path $PSScriptRoot '..\broker\worker.js') -Raw -Encoding UTF8
 function Send-Worker([bool]$WithRateLimit) {
     $bindings = @(
@@ -104,6 +116,7 @@ function Send-Worker([bool]$WithRateLimit) {
         @{ type = 'secret_text'; name = 'ENROLL_SECRET'; text = $enroll.client_secret }
     )
     if ($WithRateLimit) { $bindings += @{ type = 'ratelimit'; name = 'RL'; namespace_id = '4201'; simple = @{ limit = 5; period = 60 } } }
+    if ($kvId) { $bindings += @{ type = 'kv_namespace'; name = 'LINKS'; namespace_id = $kvId } }
     $meta = @{ main_module = 'worker.js'; compatibility_date = '2026-11-01'; bindings = $bindings } | ConvertTo-Json -Depth 6 -Compress
     $http = New-Object Net.Http.HttpClient
     $http.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
@@ -134,7 +147,7 @@ if (-not $sub) {
 Invoke-Cf POST "/accounts/$acc/workers/scripts/$Name/subdomain" @{ enabled = $true; previews_enabled = $false } | Out-Null
 $url = "https://$Name.$sub.workers.dev"
 
-# 4. Comprobaciones
+# 5. Checks
 $ok = $false
 for ($i = 0; $i -lt 12 -and -not $ok; $i++) {
     try { $info = Invoke-RestMethod "$url/v1/info" -TimeoutSec 10; $ok = $info.ok } catch { Start-Sleep 5 }
