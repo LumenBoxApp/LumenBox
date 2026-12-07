@@ -970,6 +970,12 @@ function Copy-LbGuestFiles {
     New-Item -ItemType Directory -Force $dest, $scripts | Out-Null
     Copy-Item (Join-Path $script:GuestDir 'setup.ps1') $dest -Force
     Copy-Item (Join-Path $script:GuestDir 'SetupComplete.cmd') $scripts -Force
+    # Sunshine: if the payload has a different MSI, the guest installs it at its next start (Update-LbSunshine).
+    $msi = Join-Path (Get-LbPaths).Payload 'Sunshine-Windows-AMD64-installer.msi'
+    $msiDest = Join-Path $dest 'Sunshine-Windows-AMD64-installer.msi'
+    if ((Test-Path $msi) -and (-not (Test-Path $msiDest) -or (Get-FileHash $msi).Hash -ne (Get-FileHash $msiDest).Hash)) {
+        Copy-Item $msi $msiDest -Force
+    }
     # Audio: the virtual speaker driver in payload\VirtualAudioDriver. Without it, the VM has no sound output at all.
     $audio = Get-LbHostAudioDriverDir
     if ($audio) {

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Play with friends from their home
+
+- **Local cursor:** the friend's Moonlight draws the host's cursor itself, so the mouse moves instantly even with 60–70 ms of internet lag. It switches to game mode (relative mouse) by itself while a game captures the cursor, and back on the desktop. Ctrl+Alt+Shift+A keeps the current mode and Ctrl+Alt+Shift+M switches to the other one. Ported from the work of [jtsorlinis](https://github.com/jtsorlinis) to LumenBox's Sunshine and Moonlight builds.
+- **Adaptive bitrate:** while the friend's connection loses packets or its latency grows, their Moonlight asks the user's Sunshine for less bitrate (NVENC changes it on the fly, without a keyframe), and climbs back to the chosen bitrate (10 Mbps by default) when the network recovers. The change of a running encoder's bitrate comes from [NahuelMosse](https://github.com/NahuelMosse)'s work.
+- Official Moonlight clients keep working as before: the host draws the cursor into the video unless every connected client draws it itself, and keeps the bitrate the client chose. LumenBox's Moonlight also works with any other Sunshine, without these two features.
+- “Update” on an existing user installs the new Sunshine at its next start (guest revision 5); configuration, credentials and paired clients stay.
+
 ### Fixes
 
 - Web panel: the limit of wrong passwords can no longer be bypassed by sending many sign-ins at once, and a sign-in request can't make the service read an unlimited amount of data.

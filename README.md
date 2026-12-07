@@ -88,7 +88,7 @@
   <img src="assets/readme/friends-steps.png" width="880" alt="Turn on from outside, invite your friend, your friend opens it">
 </p>
 
-The friend program installs WARP and a Moonlight build with **video super resolution** (sharper image on slow connections), pairs by itself and leaves a “Play on …” shortcut. Nothing runs on your own PC: WARP lives inside that user.
+The friend program installs WARP and a Moonlight build with **video super resolution** (sharper image on slow connections) and a **local cursor** (the mouse moves instantly even with internet lag, and switches to game mode by itself when a game captures it) and **adaptive bitrate** (it lowers the quality for a moment instead of freezing when the connection struggles), pairs by itself and leaves a “Play on …” shortcut. Nothing runs on your own PC: WARP lives inside that user.
 
 ## 🧰 And much more
 
@@ -173,6 +173,7 @@ The friend program (“LumenBox Friend.exe”) is built by [GitHub Actions](.git
 - [Moonlight-Web](https://github.com/linckosz/moonlight-web) by linckosz: the web panel that lets friends play from a browser without installing Moonlight.
 - [Sunshine](https://github.com/LizardByte/Sunshine), the streaming host inside each user, and [Moonlight](https://moonlight-stream.org), the client.
 - [A build of Moonlight](https://github.com/Mau8283/moonlight-qt) with linckosz's [video super resolution](https://github.com/moonlight-stream/moonlight-qt/pull/1557), pinned by SHA-256 in `src\LumenBox.Invite\Invite.cs`.
+- The **local cursor** by [jtsorlinis](https://github.com/jtsorlinis): the host sends its cursor and the friend's Moonlight draws it itself, so the mouse feels instant even over the internet. And the change of a running encoder's bitrate by [NahuelMosse](https://github.com/NahuelMosse) ([NahuelMosse/Sunshine#10](https://github.com/NahuelMosse/Sunshine/pull/10)), which adaptive bitrate builds on. Both ported to [our Sunshine build](https://github.com/Mau8283/Sunshine/tree/lumenbox-cursor), [moonlight-common-c](https://github.com/Mau8283/moonlight-common-c/tree/lumenbox-cursor) and the Moonlight build above.
 - Everything else is listed in [installer/THIRD-PARTY.txt](installer/THIRD-PARTY.txt).
 
 ## ☕ Support

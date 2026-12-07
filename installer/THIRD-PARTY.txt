@@ -2,8 +2,11 @@ LumenBox includes these third-party components, which are installed inside each 
 (or, in the case of cloudflared, next to the app). Each one belongs to its authors and has its own license.
 
 Sunshine (streaming server for Moonlight)
-  Authors: LizardByte and contributors. License: GNU GPL v3.
-  Source code: https://github.com/LizardByte/Sunshine
+  Authors: LizardByte, SunshineStream and contributors. License: GNU GPL v3.
+  LumenBox ships a build with the client-side cursor ported from the work of jtsorlinis (github.com/jtsorlinis)
+  and the change of a running encoder's bitrate by NahuelMosse (github.com/NahuelMosse).
+  Source code of this build: https://github.com/Mau8283/Sunshine (branch lumenbox-cursor)
+  Original: https://github.com/LizardByte/Sunshine
 
 Virtual Display Driver (MttVDD, virtual display)
   Authors: VirtualDrivers / MikeTheTech and contributors. License: MIT.

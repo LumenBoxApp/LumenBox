@@ -985,9 +985,9 @@ namespace LumenBoxInvite
         // 3) Moonlight: LumenBox's build (Moonlight with video super resolution, github.com/Mau8283/moonlight-qt), always the
         // exact version below. It is unsigned, so instead of a signature the .zip must have this SHA-256: a different file is
         // never installed. To update it, publish a new release on the fork and change these three values.
-        const string MoonlightBuild = "4b80e6";
-        const string MoonlightZipUrl = "https://github.com/Mau8283/moonlight-qt/releases/download/lumenbox-4b80e6/Moonlight-LumenBox-x64-4b80e6.zip";
-        const string MoonlightZipSha256 = "75ce99d47cbc8c3b9db0627ad8eb387e372a5a7cb47b7228c1240daaa4c411e2";
+        const string MoonlightBuild = "2e435f";
+        const string MoonlightZipUrl = "https://github.com/Mau8283/moonlight-qt/releases/download/lumenbox-2e435f/Moonlight-LumenBox-x64-2e435f.zip";
+        const string MoonlightZipSha256 = "fc117a96a996cc805e4ab3116ec99e86c792dd9da37d37d86c7a6d5d11552ffe";
 
         /// <summary>Where LumenBox's Moonlight lives (in Program Files: only an administrator can change it).</summary>
         static string MoonlightDir()

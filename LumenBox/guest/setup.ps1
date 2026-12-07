@@ -648,13 +648,54 @@ function Update-LbSunshineConf {
     }
 }
 
+function Get-LbSunshineMsiHash {
+    $msi = Join-Path $Root 'Sunshine-Windows-AMD64-installer.msi'
+    if (-not (Test-Path $msi)) { return $null }
+    (Get-FileHash $msi -Algorithm SHA256).Hash
+}
+
+function Invoke-LbSunshineMsi {
+    # Installs the MSI in C:\LumenBox, or replaces the installed Sunshine with it (the MSI allows any
+    # version to replace another). Configuration, credentials and paired clients stay. Remembers which MSI it was.
+    $msi = Join-Path $Root 'Sunshine-Windows-AMD64-installer.msi'
+    $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi.log`"") -Wait -PassThru
+    Log "msiexec finished with code $($p.ExitCode)."
+    if ($p.ExitCode -in 0, 3010) { Set-Content (Join-Path $Root 'sunshine-msi.sha256') (Get-LbSunshineMsiHash) -Encoding ASCII }
+}
+
+function Update-LbSunshine {
+    # On every start: if the host brought a different Sunshine (Update-LumenBoxGuest), install it once.
+    $exe = Find-LbSunshineExe
+    $hash = Get-LbSunshineMsiHash
+    if (-not $exe -or -not $hash) { return }
+    $marker = Join-Path $Root 'sunshine-msi.sha256'
+    if ((Test-Path $marker) -and (Get-Content $marker -Raw).Trim() -eq $hash) { return }
+    Log 'Updating Sunshine...'
+    $before = (Get-FileHash $exe -Algorithm SHA256).Hash
+    Invoke-LbSunshineMsi
+    # An MSI with the same product version only does a maintenance run and may leave the old files: force a reinstall then.
+    $after = Find-LbSunshineExe
+    if ($after -and (Get-FileHash $after -Algorithm SHA256).Hash -eq $before) {
+        Log 'sunshine.exe did not change: forcing a reinstall.'
+        $msi = Join-Path $Root 'Sunshine-Windows-AMD64-installer.msi'
+        $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", 'REINSTALL=ALL', 'REINSTALLMODE=amus', '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi-reinstall.log`"") -Wait -PassThru
+        Log "msiexec (reinstall) finished with code $($p.ExitCode)."
+        # Without a confirmed reinstall, try again at the next start.
+        if ($p.ExitCode -notin 0, 3010) { Remove-Item (Join-Path $Root 'sunshine-msi.sha256') -Force -ErrorAction SilentlyContinue }
+    }
+    $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
+    if ($svc) {
+        Set-Service $svc.Name -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service $svc.Name -ErrorAction SilentlyContinue
+        Log "Service $($svc.Name): $((Get-Service $svc.Name -ErrorAction SilentlyContinue).Status)"
+    } else { Log 'The Sunshine service is missing after the update.' }
+}
+
 function Install-LbSunshine {
     $exe = Find-LbSunshineExe
     if (-not $exe) {
         Log 'Installing Sunshine...'
-        $msi = Join-Path $Root 'Sunshine-Windows-AMD64-installer.msi'
-        $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi.log`"") -Wait -PassThru
-        Log "msiexec finished with code $($p.ExitCode)."
+        Invoke-LbSunshineMsi
         $exe = Find-LbSunshineExe
     }
     if (-not $exe) { Log 'Sunshine has not been installed.'; return }
@@ -984,7 +1025,7 @@ try {
                 return
             }
             Set-LbLibraryDrive
-            Enable-LbRemoting; Install-LbVirtualAudio; Update-LbVddModes; Update-LbSunshineConf; Register-LbDisplayStage
+            Enable-LbRemoting; Install-LbVirtualAudio; Update-LbVddModes; Update-LbSunshine; Update-LbSunshineConf; Register-LbDisplayStage
             Update-LbBootTask
             Set-LbNoRecovery
             Set-LbPreviewFirewall
