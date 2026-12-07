@@ -110,7 +110,7 @@ try {
             exit 0
         }
         'Install' {
-            if (-not $InstallDir -or -not $StorageRoot) { throw 'Faltan -InstallDir o -StorageRoot.' }
+            if (-not $InstallDir -or -not $StorageRoot) { throw 'Missing -InstallDir or -StorageRoot.' }
             $module = Join-Path $InstallDir 'LumenBox\LumenBox.psm1'
             if (-not (Test-Path $module)) { throw "Can't find $module." }
             New-Item -ItemType Directory -Force $StorageRoot | Out-Null

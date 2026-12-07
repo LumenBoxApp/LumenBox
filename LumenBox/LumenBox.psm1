@@ -818,9 +818,16 @@ function Uninstall-LumenBoxHost {
         Set-ItemProperty $p.ZygoteVhd -Name IsReadOnly -Value $false
     }
     foreach ($d in $p.Zygote, $p.Instances, $p.Logs) { if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }
-    Get-ChildItem $p.Root -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $p.Iso -and $_.FullName -ne $p.Payload } |
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    if (-not (Get-ChildItem $p.Iso -ErrorAction SilentlyContinue)) { Remove-Item $p.Root -Recurse -Force -ErrorAction SilentlyContinue }
+    # Only what LumenBox creates: the data folder may be one the user also keeps other things in (even a drive's root).
+    foreach ($n in 'templates', 'library', 'warp', 'tmp', 'app-settings.json', 'webpanel.json') {
+        $f = Join-Path $p.Root $n
+        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    # The folder itself only if nothing else is left in it (the ISO folder counts only when it is empty).
+    if (-not (Get-ChildItem $p.Iso -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $p.Iso -Force -ErrorAction SilentlyContinue }
+    if ((Test-Path -LiteralPath $p.Root) -and -not (Get-ChildItem -LiteralPath $p.Root -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $p.Root -Force -ErrorAction SilentlyContinue
+    }
     Write-LbInfo 'LumenBox data deleted.'
 }
 

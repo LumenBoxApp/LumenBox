@@ -680,8 +680,15 @@ function Update-LbSunshine {
         $msi = Join-Path $Root 'Sunshine-Windows-AMD64-installer.msi'
         $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", 'REINSTALL=ALL', 'REINSTALLMODE=amus', '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi-reinstall.log`"") -Wait -PassThru
         Log "msiexec (reinstall) finished with code $($p.ExitCode)."
-        # Without a confirmed reinstall, try again at the next start.
-        if ($p.ExitCode -notin 0, 3010) { Remove-Item (Join-Path $Root 'sunshine-msi.sha256') -Force -ErrorAction SilentlyContinue }
+        $marker = Join-Path $Root 'sunshine-msi.sha256'
+        # A successful reinstall leaves exactly the MSI's files (even if they were already the same): don't repeat it at every start.
+        if ($p.ExitCode -in 0, 3010) {
+            Set-Content $marker $hash -Encoding ASCII
+        } else {
+            # Without a confirmed new sunshine.exe, try again at the next start.
+            Remove-Item $marker -Force -ErrorAction SilentlyContinue
+            Log 'Sunshine could not be updated: it will be tried again at the next start.'
+        }
     }
     $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
     if ($svc) {

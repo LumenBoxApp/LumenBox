@@ -61,5 +61,7 @@
   "This installer deletes itself when you close this window: from now on, use that shortcut.": "Este instalador se borrará al cerrar esta ventana: a partir de ahora, usa ese acceso directo.",
   "The Moonlight download is not the expected one (its fingerprint doesn’t match): I won’t install it. Click “Retry”; if it happens again, tell the person who invited you.": "La descarga de Moonlight no es la esperada (su huella no coincide): no la voy a instalar. Pulsa «Reintentar»; si vuelve a pasar, avisa a quien te invitó.",
   "The Moonlight download is damaged. Click “Retry”.": "La descarga de Moonlight está dañada. Pulsa «Reintentar».",
-  "Close Moonlight and click “Retry”: it has to be updated.": "Cierra Moonlight y pulsa «Reintentar»: hay que actualizarlo."
+  "Close Moonlight and click “Retry”: it has to be updated.": "Cierra Moonlight y pulsa «Reintentar»: hay que actualizarlo.",
+  "Windows was unlocked with another account’s password, so everything would be set up in that account instead of yours.": "Windows se desbloqueó con la contraseña de otra cuenta, así que todo se configuraría en esa cuenta en vez de en la tuya.",
+  "Sign in to Windows with an administrator account (or make yours one) and open the invitation again.": "Inicia sesión en Windows con una cuenta de administrador (o convierte la tuya en una) y vuelve a abrir la invitación."
 }

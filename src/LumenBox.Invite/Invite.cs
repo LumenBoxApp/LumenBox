@@ -91,7 +91,11 @@ namespace LumenBoxInvite
             Application.SetCompatibleTextRenderingDefault(false);
             // The invitation is a separate .lumenbox file (as an argument, or next to the .exe).
             string path = null;
-            foreach (string a in args) if (!a.StartsWith("--", StringComparison.Ordinal)) { path = a; break; }
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--user") { i++; continue; }   // its value is a SID, not the invitation
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) { path = args[i]; break; }
+            }
             Invite inv;
             string error;
             if (!Invite.TryLoad(path, auto, out inv, out error))
@@ -102,7 +106,7 @@ namespace LumenBoxInvite
             if (!play && !IsAdmin() && !IsLumenBoxHost())
             {
                 // Installing WARP and Moonlight needs administrator: it relaunches elevated (Windows asks once).
-                string again = (auto ? "--auto " : "") + "\"" + inv.FilePath + "\"";
+                string again = (auto ? "--auto " : "") + "--user " + CurrentSid() + " \"" + inv.FilePath + "\"";
                 try
                 {
                     using (var p = Process.Start(new ProcessStartInfo(Application.ExecutablePath, again) { UseShellExecute = true, Verb = "runas" }))
@@ -117,6 +121,16 @@ namespace LumenBoxInvite
                         "LumenBox", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 3;
                 }
+            }
+            // Elevated with another account's password (a standard account, and someone else typed theirs in the UAC prompt):
+            // Moonlight, its pairing and the shortcut would end up in that other account, not in the friend's.
+            int u = Array.IndexOf(args, "--user");
+            if (u >= 0 && u + 1 < args.Length && !string.Equals(args[u + 1], CurrentSid(), StringComparison.OrdinalIgnoreCase))
+            {
+                if (!auto) MessageBox.Show(L.T("Windows was unlocked with another account’s password, so everything would be set up in that account instead of yours.") + "\n\n" +
+                    L.T("Sign in to Windows with an administrator account (or make yours one) and open the invitation again."),
+                    "LumenBox", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return 4;
             }
             var form = new MainForm(inv, auto, play);
             Application.Run(form);
@@ -178,6 +192,11 @@ namespace LumenBoxInvite
         {
             try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\LumenBox")) return k != null; }
             catch { return false; }
+        }
+
+        static string CurrentSid()
+        {
+            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return id.User.Value;
         }
 
         static bool IsAdmin()
@@ -266,6 +285,10 @@ namespace LumenBoxInvite
                 if (!Regex.IsMatch(inv.Organization, "^[a-z0-9-]{3,63}$") || !Regex.IsMatch(inv.Pin, "^\\d{4}$") ||
                     !Regex.IsMatch(inv.Host, "^100\\.(9[6-9]|1[01][0-9]|12[0-7])\\.\\d{1,3}\\.\\d{1,3}$"))
                     throw new FormatException("data out of range");
+                // They end up in mdm.xml and on Moonlight's command line: no quotes, tags or line breaks.
+                if (!Regex.IsMatch(inv.ClientId, "^[A-Za-z0-9._-]{1,128}$") || !Regex.IsMatch(inv.ClientSecret, "^[A-Za-z0-9._-]{1,256}$") ||
+                    !Regex.IsMatch(inv.App, "^[^\"\\\\<>\\r\\n]{1,100}$"))
+                    throw new FormatException("wrong token or app");
                 if (d.ContainsKey("broker"))
                 {
                     inv.Broker = Get(d, "broker").TrimEnd('/'); inv.GroupId = Get(d, "gid"); inv.GroupSecret = Get(d, "gsec");
@@ -794,21 +817,22 @@ namespace LumenBoxInvite
             }
             if (!File.Exists(cli))
             {
-                string msi = Beside("Cloudflare_WARP*.msi");
-                bool downloaded = msi == null;
-                if (downloaded)
+                string local = Beside("Cloudflare_WARP*.msi");
+                // Checked and installed from a folder only administrators can write: nothing can swap it in between.
+                string msi = Path.Combine(SecureWorkDir(), "Cloudflare_WARP.msi");
+                bool downloaded = true;
+                if (local == null)
                 {
-                    msi = Path.Combine(Path.GetTempPath(), "LumenBox-Cloudflare_WARP.msi");
                     Log("Downloading Cloudflare WARP from downloads.cloudflareclient.com...");
                     Download("https://downloads.cloudflareclient.com/v1/download/windows/ga", msi);
                 }
-                else Log("Using the WARP installer next to the invitation: " + Path.GetFileName(msi));
+                else { Log("Using the WARP installer next to the invitation: " + Path.GetFileName(local)); File.Copy(local, msi, true); }
                 string signer = VerifySignature(msi);
                 if (signer == null || !Regex.IsMatch(signer, "O=\"?Cloudflare, Inc")) throw new Exception(L.T("The WARP installer is not signed by Cloudflare: I won’t install it."));
                 Log("Valid signature (Cloudflare). Installing...");
                 int code = RunWait("msiexec.exe", "/i \"" + msi + "\" /qn /norestart ORGANIZATION=" + _inv.Organization, 600);
                 if (code != 0 && code != 3010) throw new Exception(L.T("Cloudflare WARP could not be installed (code {0}).", code));
-                if (downloaded) try { File.Delete(msi); } catch { }
+                if (downloaded) try { Directory.Delete(Path.GetDirectoryName(msi), true); } catch { }
             }
             else Log("Cloudflare WARP was already installed.");
 
@@ -1003,15 +1027,16 @@ namespace LumenBoxInvite
                 Log("Moonlight (LumenBox build " + MoonlightBuild + ") was already installed.");
                 return exe;
             }
-            string zip = Beside("Moonlight-LumenBox-x64-*.zip");   // for PCs without fast internet, or tests
-            bool downloaded = zip == null;
-            if (downloaded)
+            string local = Beside("Moonlight-LumenBox-x64-*.zip");   // for PCs without fast internet, or tests
+            // Checked and unpacked from a folder only administrators can write: nothing can swap it in between.
+            string zip = Path.Combine(SecureWorkDir(), Path.GetFileName(MoonlightZipUrl));
+            bool downloaded = true;
+            if (local == null)
             {
-                zip = Path.Combine(Path.GetTempPath(), "LumenBox-" + Path.GetFileName(MoonlightZipUrl));
                 Log("Downloading Moonlight (LumenBox build " + MoonlightBuild + ")...");
                 Download(MoonlightZipUrl, zip);
             }
-            else Log("Using the Moonlight next to the invitation: " + Path.GetFileName(zip));
+            else { Log("Using the Moonlight next to the invitation: " + Path.GetFileName(local)); File.Copy(local, zip, true); }
             try
             {
                 if (Sha256(zip) != MoonlightZipSha256)
@@ -1021,10 +1046,21 @@ namespace LumenBoxInvite
                 File.WriteAllText(stamp, MoonlightZipSha256);
                 Log("Moonlight installed in " + dir + ".");
             }
-            finally { if (downloaded) try { File.Delete(zip); } catch { } }
+            finally { if (downloaded) try { Directory.Delete(Path.GetDirectoryName(zip), true); } catch { } }
             return exe;
         }
 
+        /// <summary>
+        /// A work folder inside Program Files: only administrators can write there (and this program runs elevated here), so
+        /// nothing running as the user can swap a file between checking it and installing it. %ProgramData% or %TEMP% would not do.
+        /// </summary>
+        static string SecureWorkDir()
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LumenBox Friend download");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
         static string Sha256(string file)
         {
             using (var sha = System.Security.Cryptography.SHA256.Create())

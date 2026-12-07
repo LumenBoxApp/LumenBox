@@ -13,6 +13,10 @@
 
 - Web panel: the limit of wrong passwords can no longer be bypassed by sending many sign-ins at once, and a sign-in request can't make the service read an unlimited amount of data.
 - Invitation links: a broker can now be limited to handing out the published friend program (`FRIEND_EXE_SHA256`), so nobody can use its invitation page to share another program.
+- Uninstalling with “delete the data” only removes what LumenBox created, even if the data folder also holds other things (or is a drive's root). A data folder with accents or an apostrophe in its path is found correctly.
+- Web panel: wrong passwords from the public link can no longer lock the owner out at home, and no request body is read beyond 2 KB.
+- Friend program: it checks and installs WARP and Moonlight from a folder only administrators can write; it stops with a clear message when the UAC prompt was approved with another account's password (everything would have been set up in that account); and it rejects invitations with malformed tokens.
+- Updating Sunshine in a user no longer repeats at every start after a forced reinstall.
 
 ## 1.0.0 (2026-12-06)
 

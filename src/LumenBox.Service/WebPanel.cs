@@ -243,28 +243,28 @@ sealed class WebPanel(Settings settings, ServiceCore core)
         return true;
     }
 
+    /// <summary>The API's bodies are tiny JSON objects: never more than 2 KB is read (null if it is bigger).</summary>
+    private static async Task<JsonDocument?> ReadSmallJsonAsync(HttpListenerRequest req)
+    {
+        const int MaxBody = 2048;
+        if (req.ContentLength64 >= MaxBody) return null;   // -1: chunked (no length); still read at most MaxBody
+        var buf = new byte[MaxBody];
+        int len = 0, n;
+        while (len < MaxBody && (n = await req.InputStream.ReadAsync(buf.AsMemory(len, MaxBody - len))) > 0) len += n;
+        return len < MaxBody ? JsonDocument.Parse(buf.AsMemory(0, len)) : null;
+    }
+
     private async Task LoginAsync(HttpListenerContext ctx, Catalog cat)
     {
         var req = ctx.Request;
         var res = ctx.Response;
         if (req.HttpMethod != "POST" || req.Headers["X-LB"] != "1") { await JsonAsync(res, 400, new { error = "bad request" }); return; }
         var who = ClientKey(req);
-        // The body is tiny ({"password": "..."}): never read more than 2 KB of it, before signing in.
-        const int MaxBody = 2048;
         string? password = null;
         try
         {
-            if (req.ContentLength64 < MaxBody)   // -1: chunked (no length); still read at most MaxBody
-            {
-                var buf = new byte[MaxBody];
-                int len = 0, n;
-                while (len < MaxBody && (n = await req.InputStream.ReadAsync(buf.AsMemory(len, MaxBody - len))) > 0) len += n;
-                if (len < MaxBody)
-                {
-                    using var doc = JsonDocument.Parse(buf.AsMemory(0, len));
-                    password = doc.RootElement.TryGetProperty("password", out var p) ? p.GetString() : null;
-                }
-            }
+            if (await ReadSmallJsonAsync(req) is { } doc)
+                using (doc) password = doc.RootElement.TryGetProperty("password", out var p) ? p.GetString() : null;
         }
         catch { }
         bool ok = false, limited = false;
@@ -272,18 +272,20 @@ sealed class WebPanel(Settings settings, ServiceCore core)
         try
         {
             var now = DateTime.UtcNow;
-            // At most 5 wrong passwords in 5 minutes per address, and 20 in all.
+            // At most 5 wrong passwords in 5 minutes per address, and 20 in all from the internet (the public link).
+            // Home addresses don't count in that total: someone with the link can't lock the owner out at home.
             int Recent(string key)
             {
                 var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>());
                 lock (q) { while (q.Count > 0 && now - q.Peek() > TimeSpan.FromMinutes(5)) q.Dequeue(); return q.Count; }
             }
             void Fail(string key) { var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>()); lock (q) q.Enqueue(now); }
-            limited = Recent(who) >= 5 || Recent("*") >= 20;
+            bool remote = who.StartsWith("cf:", StringComparison.Ordinal);
+            limited = Recent(who) >= 5 || (remote && Recent("*") >= 20);
             var cfg = _cfg;
             if (!limited && password is not null && cfg.Hash is not null && cfg.Salt is not null)
                 ok = CryptographicOperations.FixedTimeEquals(Hash(password, Convert.FromBase64String(cfg.Salt)), Convert.FromBase64String(cfg.Hash));
-            if (!limited && !ok) { Fail(who); Fail("*"); }
+            if (!limited && !ok) { Fail(who); if (remote) Fail("*"); }
         }
         finally { _loginGate.Release(); }
         if (limited)
@@ -357,11 +359,12 @@ sealed class WebPanel(Settings settings, ServiceCore core)
         string? name = null, action = null;
         try
         {
-            using var r = new StreamReader(req.InputStream, Encoding.UTF8);
-            var body = await r.ReadToEndAsync();
-            using var doc = JsonDocument.Parse(body);
-            name = doc.RootElement.GetProperty("name").GetString();
-            action = doc.RootElement.GetProperty("action").GetString();
+            using var doc = await ReadSmallJsonAsync(req);
+            if (doc is not null)
+            {
+                name = doc.RootElement.GetProperty("name").GetString();
+                action = doc.RootElement.GetProperty("action").GetString();
+            }
         }
         catch { }
         if (name is null || action is null) { await JsonAsync(res, 400, new { error = "bad request" }); return; }

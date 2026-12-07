@@ -61,5 +61,7 @@
   "This installer deletes itself when you close this window: from now on, use that shortcut.": "Этот установщик удалится, когда вы закроете это окно: теперь используйте этот ярлык.",
   "The Moonlight download is not the expected one (its fingerprint doesn’t match): I won’t install it. Click “Retry”; if it happens again, tell the person who invited you.": "Загруженный Moonlight не тот, что ожидался (его отпечаток не совпадает): я не буду его устанавливать. Нажмите «Повторить»; если это повторится, сообщите тому, кто вас пригласил.",
   "The Moonlight download is damaged. Click “Retry”.": "Загруженный Moonlight повреждён. Нажмите «Повторить».",
-  "Close Moonlight and click “Retry”: it has to be updated.": "Закройте Moonlight и нажмите «Повторить»: его нужно обновить."
+  "Close Moonlight and click “Retry”: it has to be updated.": "Закройте Moonlight и нажмите «Повторить»: его нужно обновить.",
+  "Windows was unlocked with another account’s password, so everything would be set up in that account instead of yours.": "Windows разблокирован паролем другой учётной записи, поэтому всё настроилось бы в ней, а не в вашей.",
+  "Sign in to Windows with an administrator account (or make yours one) and open the invitation again.": "Войдите в Windows под учётной записью администратора (или сделайте свою администратором) и снова откройте приглашение."
 }

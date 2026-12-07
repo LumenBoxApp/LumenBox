@@ -209,6 +209,36 @@ begin
   Result := Best + '\LumenBox';
 end;
 
+// A JSON string's escapes: \\ and \" and, from Windows PowerShell's ConvertTo-Json, \uXXXX (it writes ' & < > that way).
+function JsonUnescape(S: String): String;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    C := S[I];
+    if (C = '\') and (I < Length(S)) then
+    begin
+      C := S[I + 1];
+      if (C = 'u') and (I + 5 <= Length(S)) then
+      begin
+        Result := Result + Chr(StrToIntDef('$' + Copy(S, I + 2, 4), 63));
+        I := I + 6;
+        continue;
+      end;
+      if C = 'n' then C := #10 else if C = 't' then C := #9;
+      Result := Result + C;
+      I := I + 2;
+      continue;
+    end;
+    Result := Result + C;
+    I := I + 1;
+  end;
+end;
+
 // Data folder of an installation: "StorageRoot" of the module's config.json (JSON with \\ in the paths).
 function ReadStorageRoot(): String;
 var
@@ -218,7 +248,7 @@ var
 begin
   Result := '';
   if not LoadStringFromFile(ExpandConstant('{app}\LumenBox\config.json'), Json) then exit;
-  S := String(Json);
+  S := UTF8Decode(Json);   // config.json is UTF-8: a path with accents would come out garbled as ANSI
   P := Pos('"StorageRoot"', S);
   if P = 0 then exit;
   Delete(S, 1, P + 12);
@@ -228,8 +258,7 @@ begin
   P := Pos('"', S);
   if P = 0 then exit;
   S := Copy(S, 1, P - 1);
-  StringChangeEx(S, '\\', '\', True);
-  Result := S;
+  Result := JsonUnescape(S);
 end;
 
 function InitializeSetup(): Boolean;
