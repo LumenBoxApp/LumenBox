@@ -27,6 +27,8 @@ sealed class WebPanel(Settings settings, ServiceCore core)
     private string? _error;
     private readonly ConcurrentDictionary<string, DateTime> _sessions = new();
     private readonly ConcurrentDictionary<string, Queue<DateTime>> _fails = new();
+    // One login at a time: the limit check and the recorded failure must not be overtaken by a parallel request.
+    private readonly SemaphoreSlim _loginGate = new(1, 1);
     private static readonly HttpClient Thumbs = new() { Timeout = TimeSpan.FromSeconds(6) };
 
     private sealed class Config
@@ -247,45 +249,58 @@ sealed class WebPanel(Settings settings, ServiceCore core)
         var res = ctx.Response;
         if (req.HttpMethod != "POST" || req.Headers["X-LB"] != "1") { await JsonAsync(res, 400, new { error = "bad request" }); return; }
         var who = ClientKey(req);
-        var now = DateTime.UtcNow;
-        // At most 5 wrong passwords in 5 minutes per address, and 20 in all.
-        int Recent(string key)
+        // The body is tiny ({"password": "..."}): never read more than 2 KB of it, before signing in.
+        const int MaxBody = 2048;
+        string? password = null;
+        try
         {
-            var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>());
-            lock (q) { while (q.Count > 0 && now - q.Peek() > TimeSpan.FromMinutes(5)) q.Dequeue(); return q.Count; }
+            if (req.ContentLength64 < MaxBody)   // -1: chunked (no length); still read at most MaxBody
+            {
+                var buf = new byte[MaxBody];
+                int len = 0, n;
+                while (len < MaxBody && (n = await req.InputStream.ReadAsync(buf.AsMemory(len, MaxBody - len))) > 0) len += n;
+                if (len < MaxBody)
+                {
+                    using var doc = JsonDocument.Parse(buf.AsMemory(0, len));
+                    password = doc.RootElement.TryGetProperty("password", out var p) ? p.GetString() : null;
+                }
+            }
         }
-        void Fail(string key) { var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>()); lock (q) q.Enqueue(now); }
-        if (Recent(who) >= 5 || Recent("*") >= 20)
+        catch { }
+        bool ok = false, limited = false;
+        await _loginGate.WaitAsync();
+        try
+        {
+            var now = DateTime.UtcNow;
+            // At most 5 wrong passwords in 5 minutes per address, and 20 in all.
+            int Recent(string key)
+            {
+                var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>());
+                lock (q) { while (q.Count > 0 && now - q.Peek() > TimeSpan.FromMinutes(5)) q.Dequeue(); return q.Count; }
+            }
+            void Fail(string key) { var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>()); lock (q) q.Enqueue(now); }
+            limited = Recent(who) >= 5 || Recent("*") >= 20;
+            var cfg = _cfg;
+            if (!limited && password is not null && cfg.Hash is not null && cfg.Salt is not null)
+                ok = CryptographicOperations.FixedTimeEquals(Hash(password, Convert.FromBase64String(cfg.Salt)), Convert.FromBase64String(cfg.Hash));
+            if (!limited && !ok) { Fail(who); Fail("*"); }
+        }
+        finally { _loginGate.Release(); }
+        if (limited)
         {
             await JsonAsync(res, 429, new { error = cat.T("Too many wrong passwords. Try again in a few minutes.") });
             return;
         }
-        string? password = null;
-        try
-        {
-            using var r = new StreamReader(req.InputStream, Encoding.UTF8);
-            var body = await r.ReadToEndAsync();
-            if (body.Length < 2048)
-            {
-                using var doc = JsonDocument.Parse(body);
-                password = doc.RootElement.TryGetProperty("password", out var p) ? p.GetString() : null;
-            }
-        }
-        catch { }
-        var cfg = _cfg;
-        bool ok = false;
-        if (password is not null && cfg.Hash is not null && cfg.Salt is not null)
-            ok = CryptographicOperations.FixedTimeEquals(Hash(password, Convert.FromBase64String(cfg.Salt)), Convert.FromBase64String(cfg.Hash));
         if (!ok)
         {
-            Fail(who); Fail("*");
             Log.Warn($"Web panel: wrong password from {who}.");
             await JsonAsync(res, 403, new { error = cat.T("Wrong password.") });
             return;
         }
+        var signedIn = DateTime.UtcNow;
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        foreach (var (k, exp) in _sessions) if (exp < now) _sessions.TryRemove(k, out _);
-        _sessions[token] = now + SessionLife;
+        foreach (var (k, exp) in _sessions) if (exp < signedIn) _sessions.TryRemove(k, out _);
+        _sessions[token] = signedIn + SessionLife;
         res.Headers.Add("Set-Cookie", $"lb={token}; Path=/; Max-Age={(int)SessionLife.TotalSeconds}; HttpOnly; SameSite=Strict{(ViaHttps(req) ? "; Secure" : "")}");
         Log.Info($"Web panel: signed in from {who}.");
         await JsonAsync(res, 200, new { ok = true });

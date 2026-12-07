@@ -20,6 +20,7 @@
 //   RL (optional)                        rate limiting binding for POST /v1/group
 //   LINKS (optional)                     KV namespace for invitation links (/i/<id>): the invitation for 7 days
 //                                        and the friend program (always the same .exe, stored once per version)
+//   FRIEND_EXE_SHA256 (optional)         SHA-256 of the friend programs the links may hand out (comma separated)
 
 const VERSION = 1;
 const RULE_PREFIX = 'LumenBox group ';
@@ -171,11 +172,19 @@ function needLinks(env) {
   if (!env.LINKS) throw new HttpError(501, 'This broker has no invitation links (KV namespace missing).');
 }
 
+// Only the published friend programs: otherwise anyone could create a group and use the invitation page to hand out
+// any .exe. FRIEND_EXE_SHA256 lists their SHA-256 (comma or space separated); without it, any program is accepted.
+function checkExeAllowed(env, hash) {
+  const allowed = String(env.FRIEND_EXE_SHA256 || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (allowed.length && !allowed.includes(hash)) throw new HttpError(403, 'This broker only hands out the published LumenBox Friend program.');
+}
+
 // PUT /v1/exe, headers X-Group, X-Secret and X-Sha256, body = the .exe. Only groups can upload it.
 async function uploadExe(request, env) {
   needLinks(env);
   await openGroup(env, { groupId: request.headers.get('X-Group') || '', groupSecret: request.headers.get('X-Secret') || '' });
   const hash = str(request.headers.get('X-Sha256') || '', 64, /^[0-9a-f]{64}$/, 'sha256');
+  checkExeAllowed(env, hash);
   const len = +(request.headers.get('Content-Length') || 0);
   if (len > EXE_MAX) throw new HttpError(413, 'File too large.');
   const data = new Uint8Array(await request.arrayBuffer());
@@ -195,6 +204,7 @@ async function createLink(env, b) {
   const invite = str(b.invite, 3000, /^[\s\S]*#LUMENBOX-INVITE-V1#[A-Za-z0-9+/=]+#END#[\s\S]*$/, 'invite');
   const file = str(b.file, 120, /^[^\\/:*?"<>|\x00-\x1f]+\.lumenbox$/, 'file');
   const exe = str(b.exe, 64, /^[0-9a-f]{64}$/, 'exe');
+  checkExeAllowed(env, exe);
   const text = (v, name) => str(v, 60, /^[^<>\x00-\x1f]{1,60}$/, name);
   const friend = text(b.friend, 'friend'), machine = text(b.machine, 'machine'), owner = text(b.owner, 'owner');
   const expires = Date.parse(b.expires);

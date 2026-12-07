@@ -1,5 +1,12 @@
 # LumenBox changelog
 
+## Unreleased
+
+### Fixes
+
+- Web panel: the limit of wrong passwords can no longer be bypassed by sending many sign-ins at once, and a sign-in request can't make the service read an unlimited amount of data.
+- Invitation links: a broker can now be limited to handing out the published friend program (`FRIEND_EXE_SHA256`), so nobody can use its invitation page to share another program.
+
 ## 1.0.0 (2026-12-06)
 
 First release. Installer: `LumenBox-Setup-1.0.0.exe`.
