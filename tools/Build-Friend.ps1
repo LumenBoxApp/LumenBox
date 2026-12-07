@@ -25,7 +25,7 @@ $verInfo = Join-Path ([IO.Path]::GetTempPath()) 'LumenBoxInvite.Version.cs'
 [assembly: System.Reflection.AssemblyInformationalVersion("$version")]
 [assembly: System.Reflection.AssemblyDescription("LumenBox Friend: connects to a friend's PC to play with Moonlight")]
 [assembly: System.Reflection.AssemblyCompany("LumenBox")]
-[assembly: System.Reflection.AssemblyCopyright("Copyright (c) LumenBox. MIT")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (c) LumenBox. GPL-3.0")]
 "@ | Set-Content $verInfo -Encoding UTF8
 
 # Translations (i18n\friend\<code>.json) as "friend.<code>.json" resources, plus the logo of the window's header.

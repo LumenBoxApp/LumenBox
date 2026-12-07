@@ -13,7 +13,7 @@
   "hero.title": "一台电脑。<br><span class=\"grad-text\">每位玩家一个 Windows。</span>",
   "hero.lead": "LumenBox 把你的电脑变成多台独立的计算机。每个人都拥有完全隔离的 Windows，共享显卡，并有自己的屏幕、声音和手柄。通过 Moonlight 在电视、手机或笔记本上连接。",
   "hero.cta": "下载 Windows 版",
-  "hero.m1": "免费 · MIT 许可证",
+  "hero.m1": "免费 · GPL-3.0 许可证",
   "hero.m2": "无需账号",
   "hero.m3": "你的用户，留在你的电脑上",
   "mock.svc": "服务运行中",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- LumenBox is now licensed under the GPL-3.0 (before, MIT).
+
 ### Play with friends from their home
 
 - **Local cursor:** the friend's Moonlight draws the host's cursor itself, so the mouse moves instantly even with 60–70 ms of internet lag. It switches to game mode (relative mouse) by itself while a game captures the cursor, and back on the desktop. Ctrl+Alt+Shift+A keeps the current mode and Ctrl+Alt+Shift+M switches to the other one. Ported from the work of [jtsorlinis](https://github.com/jtsorlinis) to LumenBox's Sunshine and Moonlight builds.

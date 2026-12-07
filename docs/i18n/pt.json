@@ -13,7 +13,7 @@
   "hero.title": "Um PC.<br><span class=\"grad-text\">Um Windows para cada jogador.</span>",
   "hero.lead": "O LumenBox transforma o seu PC em vários computadores independentes. Cada pessoa tem o seu próprio Windows, totalmente isolado, com a placa de vídeo compartilhada, a sua tela, o seu som e o seu controle. Você entra pelo Moonlight, na TV, no celular ou no notebook.",
   "hero.cta": "Baixar para Windows",
-  "hero.m1": "Grátis · licença MIT",
+  "hero.m1": "Grátis · licença GPL-3.0",
   "hero.m2": "Sem contas",
   "hero.m3": "Seus usuários, no seu PC",
   "mock.svc": "Serviço em execução",
