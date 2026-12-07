@@ -46,13 +46,13 @@ section{position:relative;padding:110px 0}
 /* Navigation */
 header{position:fixed;top:0;left:0;right:0;z-index:50;transition:background .25s,border-color .25s,backdrop-filter .25s;border-bottom:1px solid transparent}
 header.scrolled{background:rgba(7,9,18,.72);backdrop-filter:blur(14px);border-color:var(--line)}
-.nav{display:flex;align-items:center;gap:28px;height:68px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;letter-spacing:-.01em}
+.nav{display:flex;align-items:center;gap:28px;height:68px;max-width:1440px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;letter-spacing:-.01em;flex-shrink:0}
 .brand img{width:34px;height:34px;border-radius:9px;box-shadow:0 0 22px rgba(108,99,255,.45)}
 .nav-links{display:flex;gap:24px;margin-left:12px}
-.nav-links a{color:var(--muted);font-size:14.5px;transition:color .2s}
+.nav-links a{color:var(--muted);font-size:14.5px;transition:color .2s;white-space:nowrap}
 .nav-links a:hover{color:var(--text)}
-.nav-cta{margin-left:auto;display:flex;gap:10px;align-items:center}
+.nav-cta{margin-left:auto;display:flex;gap:10px;align-items:center;flex-shrink:0}
 .btn{display:inline-flex;align-items:center;gap:9px;border-radius:12px;padding:11px 18px;font-weight:600;font-size:15px;border:1px solid var(--line);background:var(--panel-hi);transition:transform .15s,border-color .2s,box-shadow .2s,background .2s;cursor:pointer;white-space:nowrap}
 .btn:hover{transform:translateY(-1px);border-color:#34406a;background:#1B2138}
 .btn-primary{border:0;background:var(--grad);color:#fff;box-shadow:0 8px 30px -8px rgba(108,99,255,.75)}
@@ -266,6 +266,8 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
 .reveal.in{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none}.floating{animation:none}html{scroll-behavior:auto}}
 
+@media (max-width:1280px){.nav{gap:20px}.nav-links{gap:18px;margin-left:4px}.nav-links a{font-size:14px}}
+.nav.compact .nav-links{display:none}
 @media (max-width:980px){
   .hero-grid,.console-grid,.req-grid{grid-template-columns:1fr}
   .cards3,.steps,.uses{grid-template-columns:1fr}
@@ -310,6 +312,9 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
 .playing{margin-top:14px;border:1px solid rgba(30,232,255,.28);background:rgba(30,232,255,.06);color:var(--cyan);border-radius:11px;padding:9px 12px;font-size:12px;display:flex;justify-content:space-between;gap:10px;align-items:center}
 .playing span.k{color:#FF8FA3;white-space:nowrap}
 @media (max-width:980px){.new-grid{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:760px){.nav-cta .btn-coffee{display:none}}
+@media (max-width:480px){.nav{gap:12px;padding:0 14px}.nav-cta{gap:6px}.brand{font-size:18px}.lang{padding:0 7px}.lang svg{display:none}}
+@media (max-width:400px){.nav{padding:0 10px}.brand{font-size:16px}.brand img{width:26px;height:26px}.nav-cta .btn-primary{padding-left:12px;padding-right:12px}}
 @media (max-width:560px){.new-grid{grid-template-columns:1fr}.nw.wide{grid-column:auto}}</style>
 </head>
 <body>
@@ -368,7 +373,7 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
         <a class="btn btn-lg" href="#how" data-i18n="nav.how">How it works</a>
       </div>
       <div class="hero-meta">
-        <span><i></i><span data-i18n="hero.m1">Free · MIT license</span></span>
+        <span><i></i><span data-i18n="hero.m1">Free · GPL-3.0 license</span></span>
         <span><i></i><span data-i18n="hero.m2">No accounts</span></span>
         <span><i></i><span data-i18n="hero.m3">Your users, on your PC</span></span>
       </div>
@@ -755,6 +760,21 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
   const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 });
   document.querySelectorAll('.reveal').forEach((el, i) => { el.style.transitionDelay = (i % 4) * 60 + 'ms'; io.observe(el); });
 
+  // Header: hide the section links when they do not fit on one line (the width depends on the language).
+  const navBar = document.querySelector('.nav');
+  function fitNav() {
+    navBar.classList.remove('compact');
+    const links = navBar.querySelector('.nav-links');
+    if (getComputedStyle(links).display === 'none') return;
+    const brand = navBar.querySelector('.brand').getBoundingClientRect();
+    const cta = navBar.querySelector('.nav-cta').getBoundingClientRect();
+    const box = links.getBoundingClientRect();
+    if (navBar.scrollWidth > navBar.clientWidth || box.left < brand.right + 8 || box.right > cta.left - 8) navBar.classList.add('compact');
+  }
+  addEventListener('resize', fitNav);
+  if (document.fonts) document.fonts.ready.then(fitNav);
+  fitNav();
+
   // Language: English is in the page; the others come from i18n/<code>.json (key → HTML). The choice is remembered.
   const langs = ['en', 'es', 'pt', 'fr', 'de', 'ru', 'zh'];
   const sel = document.getElementById('lang');
@@ -775,6 +795,7 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
     document.documentElement.lang = code;
     sel.value = code;
     try { localStorage.setItem('lang', code); } catch {}
+    fitNav();
   }
   sel.addEventListener('change', () => setLang(sel.value));
   let saved = null;
