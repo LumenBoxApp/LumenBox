@@ -1,0 +1,78 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing LumenBox! The more of this you fill in, the faster it can be fixed.
+        Please remove passwords, PINs, invitation files and public IP addresses from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where?
+      options:
+        - Installing or uninstalling
+        - Set up this PC (base image)
+        - Creating, starting or stopping a user
+        - Streaming with Moonlight (video, audio, input, controllers)
+        - Play with friends (invitations, WARP, friend program)
+        - Snapshots, templates, copies or backups
+        - Game library
+        - Web panel
+        - The app itself (window, tray, languages)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LumenBox version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows edition and build of the PC
+      description: Run `winver` to see it.
+      placeholder: "Windows 11 Pro 24H2 (26100.xxxx)"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver version
+      placeholder: "RTX 4070, 591.xx"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU and RAM
+      placeholder: "i7-13700K, 32 GB"
+  - type: input
+    id: client
+    attributes:
+      label: Moonlight client (if it's about streaming)
+      placeholder: "Moonlight 6.x on a Steam Deck, LumenBox's Moonlight on Windows..."
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        Each action has its own log in the data folder, in `logs\<user>\` (for example `D:\LumenBox\logs\player1\`).
+        Attach the one from the failing action, or paste its last lines.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, how often it happens, whether it worked before...

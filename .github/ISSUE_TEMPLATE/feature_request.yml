@@ -1,0 +1,15 @@
+name: Idea or request
+description: Something LumenBox could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? How would you use it?
+      description: Your setup (how many players, which devices, at home or from outside) helps a lot.

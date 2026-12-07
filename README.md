@@ -76,7 +76,7 @@
 </p>
 
 1. **Download** the installer from [Releases](https://github.com/LumenBoxApp/LumenBox/releases/latest). It turns on Hyper-V if needed.
-2. Click **Prepare this PC** and pick the official Windows 11 ISO. Only once.
+2. Click **Set up this PC** and pick the official Windows 11 ISO. Only once.
 3. Click **New user**, then add its address in Moonlight and type the PIN in **Pair**.
 
 ## 🌍 Play with friends
@@ -111,6 +111,15 @@ The friend program installs WARP and a Moonlight build with **video super resolu
 | 💿 Users' Windows | Official Windows 11 ISO |
 
 🌐 **7 languages:** English, Español, Português, Français, Deutsch, Русский, 简体中文.
+
+## 🧪 First release: help test it
+
+LumenBox 1.0 is new, so every report helps. Things worth knowing first:
+
+- **Windows SmartScreen warns** the first time you run the installer and the friend program, because they aren't code-signed yet (signing is [on its way](#-code-signing-policy)). Click **More info → Run anyway**.
+- **The first user takes about 5 minutes** to be ready, and restarts twice by itself during the next few minutes. After that a user starts in under a minute.
+- **Found a bug?** [Open an issue](https://github.com/LumenBoxApp/LumenBox/issues/new/choose) with your Windows build, GPU and driver, and the log of the action that failed (in the data folder, `logs\<user>\`).
+- **Questions, setups and results** go to [Discussions](https://github.com/LumenBoxApp/LumenBox/discussions).
 
 <details>
 <summary><b>📁 Project layout</b></summary>

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and setups
+    url: https://github.com/LumenBoxApp/LumenBox/discussions
+    about: Ask how to do something, share your setup or your results.
+  - name: Website
+    url: https://lumenboxapp.github.io/
+    about: What LumenBox is and how it works.
