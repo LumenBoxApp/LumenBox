@@ -6,34 +6,38 @@
 <title>LumenBox — One PC, a Windows for every player</title>
 <meta name="description" content="LumenBox turns a Windows 11 PC into several isolated computers to play at the same time over Moonlight. Each user gets their own Windows in a lightweight VM with the shared GPU.">
 <script>
-  // One address for search engines and visitors: the GitHub Pages copy sends people to lumenbox.pages.dev.
-  if (/\.github\.io$/i.test(location.hostname)) location.replace('https://lumenbox.pages.dev/' + location.search + location.hash);
+  // One address for search engines and visitors: older copies of the site send people to lumenboxapp.github.io.
+  (function () {
+    var h = location.hostname.toLowerCase(), home = 'lumenboxapp.github.io';
+    if ((/\.github\.io$|\.pages\.dev$/.test(h) && h !== home) || (h === home && /^\/lumenbox(\/|$)/i.test(location.pathname)))
+      location.replace('https://' + home + '/' + location.search + location.hash);
+  })();
 </script>
-<link rel="canonical" href="https://lumenbox.pages.dev/">
+<link rel="canonical" href="https://lumenboxapp.github.io/">
 <link rel="icon" href="assets/favicon.ico">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#070912">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="LumenBox">
-<meta property="og:url" content="https://lumenbox.pages.dev/">
+<meta property="og:url" content="https://lumenboxapp.github.io/">
 <meta property="og:title" content="LumenBox — One PC, a Windows for every player">
 <meta property="og:description" content="Several isolated Windows on one PC, each with the shared GPU, its own screen, audio and Moonlight.">
-<meta property="og:image" content="https://lumenbox.pages.dev/assets/logo.png">
+<meta property="og:image" content="https://lumenboxapp.github.io/assets/logo.png">
 <meta name="twitter:card" content="summary">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "LumenBox",
-  "url": "https://lumenbox.pages.dev/",
-  "image": "https://lumenbox.pages.dev/assets/logo.png",
+  "url": "https://lumenboxapp.github.io/",
+  "image": "https://lumenboxapp.github.io/assets/logo.png",
   "description": "LumenBox turns a Windows 11 PC into several isolated gaming PCs. Each player gets their own Windows in a lightweight VM with the shared NVIDIA GPU, and plays over Moonlight.",
   "applicationCategory": "GameApplication",
   "operatingSystem": "Windows 11",
   "softwareVersion": "1.0.0",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
-  "downloadUrl": "https://github.com/Mau8283/LumenBox/releases/latest",
-  "codeRepository": "https://github.com/Mau8283/LumenBox",
+  "downloadUrl": "https://github.com/LumenBoxApp/LumenBox/releases/latest",
+  "codeRepository": "https://github.com/LumenBoxApp/LumenBox",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
@@ -373,7 +377,7 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
           <option value="zh">简体中文</option>
         </select>
       </label>
-      <a class="btn" href="https://github.com/Mau8283/LumenBox" data-repo>
+      <a class="btn" href="https://github.com/LumenBoxApp/LumenBox" data-repo>
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
         GitHub
       </a>
@@ -749,11 +753,11 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
       <h2 data-i18n="dl.title">Your PC, multiplied.</h2>
       <p class="lead" data-i18n="dl.lead">Download the installer, prepare the PC once with the Windows 11 ISO, create your first user and connect with Moonlight.</p>
       <div class="hero-ctas" style="justify-content:center">
-        <a class="btn btn-primary btn-lg" href="https://github.com/Mau8283/LumenBox/releases/latest" data-repo>
+        <a class="btn btn-primary btn-lg" href="https://github.com/LumenBoxApp/LumenBox/releases/latest" data-repo>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>
           <span data-i18n="dl.cta">Download LumenBox 1.0</span>
         </a>
-        <a class="btn btn-lg" href="https://github.com/Mau8283/LumenBox" data-repo data-i18n="dl.code">View the code</a>
+        <a class="btn btn-lg" href="https://github.com/LumenBoxApp/LumenBox" data-repo data-i18n="dl.code">View the code</a>
         <a class="btn btn-lg btn-coffee" href="https://buymeacoffee.com/mau8283" target="_blank" rel="noopener" data-i18n="foot.coffee">☕ Buy me a coffee</a>
       </div>
       <small data-i18n="dl.small">Windows 11 x64 · Pro, Enterprise or Education · NVIDIA GPU</small>
@@ -771,9 +775,9 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
       <p data-i18n="foot.credits">Playing from the browser is possible thanks to <a href="https://github.com/linckosz/moonlight-web" target="_blank" rel="noopener">Moonlight-Web</a> by linckosz. Streaming inside each user is powered by Sunshine, and the clients by Moonlight.</p>
     </div>
     <div class="links">
-      <a href="https://github.com/Mau8283/LumenBox" data-repo>GitHub</a>
-      <a href="https://github.com/Mau8283/LumenBox/releases" data-repo data-i18n="foot.rel">Releases</a>
-      <a href="https://github.com/Mau8283/LumenBox/issues" data-repo data-i18n="foot.iss">Issues</a>
+      <a href="https://github.com/LumenBoxApp/LumenBox" data-repo>GitHub</a>
+      <a href="https://github.com/LumenBoxApp/LumenBox/releases" data-repo data-i18n="foot.rel">Releases</a>
+      <a href="https://github.com/LumenBoxApp/LumenBox/issues" data-repo data-i18n="foot.iss">Issues</a>
       <a href="https://buymeacoffee.com/mau8283" target="_blank" rel="noopener" data-i18n="foot.coffee">☕ Buy me a coffee</a>
     </div>
   </div>

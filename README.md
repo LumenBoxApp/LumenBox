@@ -3,19 +3,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mau8283/LumenBox/releases/latest"><img src="assets/readme/download.svg" width="260" alt="Download for Windows"></a>
+  <a href="https://github.com/LumenBoxApp/LumenBox/releases/latest"><img src="assets/readme/download.svg" width="260" alt="Download for Windows"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mau8283/LumenBox/releases/latest"><img src="https://img.shields.io/github/v/release/Mau8283/LumenBox?style=flat-square&color=8B5CF6&label=release" alt="Latest release"></a>
-  <a href="https://github.com/Mau8283/LumenBox/releases"><img src="https://img.shields.io/github/downloads/Mau8283/LumenBox/total?style=flat-square&color=1EE8FF" alt="Downloads"></a>
+  <a href="https://github.com/LumenBoxApp/LumenBox/releases/latest"><img src="https://img.shields.io/github/v/release/LumenBoxApp/LumenBox?style=flat-square&color=8B5CF6&label=release" alt="Latest release"></a>
+  <a href="https://github.com/LumenBoxApp/LumenBox/releases"><img src="https://img.shields.io/github/downloads/LumenBoxApp/LumenBox/total?style=flat-square&color=1EE8FF" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Windows%2011-Pro%20%C2%B7%20Enterprise%20%C2%B7%20Education-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11">
   <img src="https://img.shields.io/badge/GPU-NVIDIA-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="NVIDIA">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-555?style=flat-square" alt="GPL-3.0 license"></a>
 </p>
 
 <p align="center">
-  <a href="https://lumenbox.pages.dev/"><b>Website</b></a> ·
+  <a href="https://lumenboxapp.github.io/"><b>Website</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-play-with-friends"><b>Play with friends</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
@@ -75,7 +75,7 @@
   <img src="assets/readme/how.png" width="880" alt="Prepare the PC, create a user, connect with Moonlight">
 </p>
 
-1. **Download** the installer from [Releases](https://github.com/Mau8283/LumenBox/releases/latest). It turns on Hyper-V if needed.
+1. **Download** the installer from [Releases](https://github.com/LumenBoxApp/LumenBox/releases/latest). It turns on Hyper-V if needed.
 2. Click **Prepare this PC** and pick the official Windows 11 ISO. Only once.
 3. Click **New user**, then add its address in Moonlight and type the PIN in **Pair**.
 
