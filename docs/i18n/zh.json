@@ -1,6 +1,6 @@
 {
-  "meta.title": "LumenBox — 一台电脑，每位玩家一个 Windows",
-  "meta.desc": "LumenBox 把一台 Windows 11 电脑变成多台相互隔离的计算机，通过 Moonlight 同时游戏。每个用户都在轻量虚拟机中拥有自己的 Windows，并共享显卡。",
+  "meta.title": "LumenBox — 一台电脑变成多台游戏电脑 | Moonlight",
+  "meta.desc": "免费开源的 Windows 软件，把一台电脑变成多台相互隔离的游戏电脑。每位玩家都在轻量虚拟机中拥有自己的 Windows，共享 NVIDIA 显卡，通过 Moonlight 游玩。",
   "nav.product": "产品",
   "nav.how": "工作原理",
   "nav.app": "应用",

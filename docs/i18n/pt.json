@@ -1,6 +1,6 @@
 {
-  "meta.title": "LumenBox — Um PC, um Windows para cada jogador",
-  "meta.desc": "O LumenBox transforma um PC com Windows 11 em vários computadores isolados para jogar ao mesmo tempo pelo Moonlight. Cada usuário tem o seu próprio Windows numa VM leve com a GPU compartilhada.",
+  "meta.title": "LumenBox — Transforme um PC em vários PCs gamer | Moonlight",
+  "meta.desc": "Programa gratuito e de código aberto para Windows que transforma um PC em vários PCs gamer isolados. Cada jogador tem o seu próprio Windows numa VM leve com a GPU NVIDIA compartilhada, via Moonlight.",
   "nav.product": "Produto",
   "nav.how": "Como funciona",
   "nav.app": "O app",
