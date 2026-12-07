@@ -1,28 +1,8 @@
 # LumenBox changelog
 
-## Unreleased
+## 1.0.0 (2026-12-07)
 
-- LumenBox is now licensed under the GPL-3.0 (before, MIT).
-
-### Play with friends from their home
-
-- **Local cursor:** the friend's Moonlight draws the host's cursor itself, so the mouse moves instantly even with 60–70 ms of internet lag. It switches to game mode (relative mouse) by itself while a game captures the cursor, and back on the desktop. Ctrl+Alt+Shift+A keeps the current mode and Ctrl+Alt+Shift+M switches to the other one. Ported from the work of [jtsorlinis](https://github.com/jtsorlinis) to LumenBox's Sunshine and Moonlight builds.
-- **Adaptive bitrate:** while the friend's connection loses packets or its latency grows, their Moonlight asks the user's Sunshine for less bitrate (NVENC changes it on the fly, without a keyframe), and climbs back to the chosen bitrate (10 Mbps by default) when the network recovers. The change of a running encoder's bitrate comes from [NahuelMosse](https://github.com/NahuelMosse)'s work.
-- Official Moonlight clients keep working as before: the host draws the cursor into the video unless every connected client draws it itself, and keeps the bitrate the client chose. LumenBox's Moonlight also works with any other Sunshine, without these two features.
-- “Update” on an existing user installs the new Sunshine at its next start (guest revision 5); configuration, credentials and paired clients stay.
-
-### Fixes
-
-- Web panel: the limit of wrong passwords can no longer be bypassed by sending many sign-ins at once, and a sign-in request can't make the service read an unlimited amount of data.
-- Invitation links: a broker can now be limited to handing out the published friend program (`FRIEND_EXE_SHA256`), so nobody can use its invitation page to share another program.
-- Uninstalling with “delete the data” only removes what LumenBox created, even if the data folder also holds other things (or is a drive's root). A data folder with accents or an apostrophe in its path is found correctly.
-- Web panel: wrong passwords from the public link can no longer lock the owner out at home, and no request body is read beyond 2 KB.
-- Friend program: it checks and installs WARP and Moonlight from a folder only administrators can write; it stops with a clear message when the UAC prompt was approved with another account's password (everything would have been set up in that account); and it rejects invitations with malformed tokens.
-- Updating Sunshine in a user no longer repeats at every start after a forced reinstall.
-
-## 1.0.0 (2026-12-06)
-
-First release. Installer: `LumenBox-Setup-1.0.0.exe`.
+First release. Installer: `LumenBox-Setup-1.0.0.exe`. LumenBox is free software under the GPL-3.0.
 
 ### Isolated users
 
@@ -61,12 +41,16 @@ First release. Installer: `LumenBox-Setup-1.0.0.exe`.
 - **Moonlight tuned for playing over the internet:** the friend program installs a Moonlight build with video super resolution (checked by its SHA-256) and sets 10 Mbps, V-Sync off and system shortcuts captured in full screen. When it finishes, it deletes the downloaded installer and leaves only the shortcut, with Moonlight's icon. On the PC running LumenBox it doesn't touch WARP.
 - **Invitation links:** an invitation can also be a link and a QR code that downloads the same .zip from the broker (when the broker offers links; if not, you send the .zip).
 - **“Remove access”** unpairs the friend's Moonlight, takes their PC out of the group and deletes the link.
+- **Local cursor:** the friend's Moonlight draws the host's cursor itself, so the mouse moves instantly even with 60–70 ms of internet lag. It switches to game mode (relative mouse) by itself while a game captures the cursor, and back on the desktop. Ctrl+Alt+Shift+A keeps the current mode and Ctrl+Alt+Shift+M switches to the other one. Ported from the work of [jtsorlinis](https://github.com/jtsorlinis) to LumenBox's Sunshine and Moonlight builds.
+- **Adaptive bitrate:** while the friend's connection loses packets or its latency grows, their Moonlight asks the user's Sunshine for less bitrate (NVENC changes it on the fly, without a keyframe), and climbs back to the chosen bitrate (10 Mbps by default) when the network recovers. The change of a running encoder's bitrate comes from [NahuelMosse](https://github.com/NahuelMosse)'s work.
+- Official Moonlight clients keep working as before: the host draws the cursor into the video unless every connected client draws it itself, and keeps the bitrate the client chose. LumenBox's Moonlight also works with any other Sunshine, without these two features.
 - The friend program uses the language of their Windows.
 - Also: MoonlightWeb support (play from the browser) with a temporary public link through a Cloudflare quick tunnel.
 
 ### Limits
 
 - Needs Windows 11 Pro, Education or Enterprise with Hyper-V, and an NVIDIA GPU.
+- The local cursor and adaptive bitrate need LumenBox's Moonlight (the one the friend program installs). Adaptive bitrate needs NVENC, which every LumenBox user has.
 - The GPU can't be limited per user: GPU-PV shares the whole GPU without quotas. “Who is playing” can't show the client's IP or ping: Sunshine doesn't give them.
 - The installer has no Simplified Chinese: Inno Setup does not ship that translation. The app, the friend program and the website do have it.
 - “LumenBox Friend.exe” is not signed yet, so SmartScreen warns the first time.

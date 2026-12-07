@@ -125,6 +125,7 @@ Name: "desktop"; Description: "{cm:TaskDesktop}"; Flags: unchecked
 Source: "{#Stage}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\Setup-LumenBox.ps1"; DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "{#Stage}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"

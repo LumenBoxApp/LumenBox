@@ -86,6 +86,7 @@ foreach ($f in @(Get-ChildItem $app -Recurse -Include *.ps1, *.psm1) + @(Get-Ite
     [IO.File]::WriteAllText($dst, $text, $bomUtf8)
 }
 Copy-Item (Join-Path $repo 'installer\THIRD-PARTY.txt') $stage
+Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 
 # 3. Wizard images (dark background + logo)
 Write-Step 'Wizard images...'

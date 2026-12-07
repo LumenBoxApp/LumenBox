@@ -1,3 +1,6 @@
+LumenBox is free software under the GNU GPL v3 (see LICENSE.txt).
+Source code: https://github.com/LumenBoxApp/LumenBox
+
 LumenBox includes these third-party components, which are installed inside each isolated user
 (or, in the case of cloudflared, next to the app). Each one belongs to its authors and has its own license.
 
@@ -27,6 +30,16 @@ cloudflared ("Share" link)
 .NET (runtime included in the app)
   Author: .NET Foundation and Microsoft. License: MIT.
   https://github.com/dotnet/runtime
+
+Moonlight (installed on a friend's PC by "LumenBox Friend.exe")
+  Authors: Moonlight Game Streaming Project and contributors. License: GNU GPL v3.
+  LumenBox's build adds video super resolution (linckosz), the client-side cursor and adaptive bitrate.
+  Source code of this build: https://github.com/Mau8283/moonlight-qt (branch lumenbox-cursor)
+  Original: https://github.com/moonlight-stream/moonlight-qt
+
+Cloudflare WARP (installed inside a user, and on a friend's PC, to play from outside)
+  Author: Cloudflare, Inc. Downloaded from Cloudflare when needed.
+  https://one.one.one.one/
 
 Also used, but not included (installed separately by whoever wants it):
 
