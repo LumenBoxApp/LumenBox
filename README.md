@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://mau8283.github.io/LumenBox/"><b>Website</b></a> ·
+  <a href="https://lumenbox.pages.dev/"><b>Website</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-play-with-friends"><b>Play with friends</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
