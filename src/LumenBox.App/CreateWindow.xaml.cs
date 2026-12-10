@@ -16,7 +16,7 @@ public partial class CreateWindow : Window
     private int _mem = 8, _cpu = 4;
     private bool _busy;
 
-    public CreateWindow(IReadOnlyCollection<string> existingNames, double? storageFreeGB = null, string? storageDrive = null)
+    public CreateWindow(IReadOnlyCollection<string> existingNames, double? storageFreeGB = null, string? storageDrive = null, IReadOnlyList<StorageDriveInfo>? drives = null)
     {
         InitializeComponent();
         _existing = existingNames;
@@ -24,6 +24,7 @@ public partial class CreateWindow : Window
         _storageDrive = storageDrive;
         DiskPicker.SetRange(64, 2048, ZygoteDiskGB);
         DiskPicker.ValueChanged += (_, _) => UpdateNumbers();
+        BuildDrives(drives ?? []);
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
         Loaded += (_, _) => NameBox.Focus();
         Closing += (_, e) => e.Cancel = _busy;
@@ -61,6 +62,41 @@ public partial class CreateWindow : Window
 
     private double? _storageFreeGB;
     private string? _storageDrive;
+
+    // Drive for its disk: null = the data folder's.
+    private string? _drive;
+    private readonly List<(System.Windows.Controls.Button B, StorageDriveInfo D)> _driveButtons = [];
+
+    private void BuildDrives(IReadOnlyList<StorageDriveInfo> drives)
+    {
+        if (drives.Count < 2) return;
+        foreach (var d in drives)
+        {
+            var text = L.T("{0} · {1} GB free", d.Letter, d.FreeGB.ToString("0", L.Culture)) + (d.IsDataDrive ? L.T(" (data folder)") : "");
+            var b = new System.Windows.Controls.Button { Content = text, Style = (Style)FindResource("BaseButton"), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 8, 8),
+                                                         ToolTip = d.Label is null ? null : $"{d.Letter} {d.Label}" };
+            System.Windows.Automation.AutomationProperties.SetName(b, text);
+            b.Click += (_, _) => PickDrive(d);
+            _driveButtons.Add((b, d));
+            DrivePanel.Children.Add(b);
+        }
+        DriveBox.Visibility = Visibility.Visible;
+        PickDrive(drives.FirstOrDefault(d => d.IsDataDrive) ?? drives[0]);
+    }
+
+    private void PickDrive(StorageDriveInfo d)
+    {
+        _drive = d.IsDataDrive ? null : d.Letter.TrimEnd(':');
+        _storageFreeGB = d.FreeGB;
+        _storageDrive = d.Letter;
+        foreach (var (b, x) in _driveButtons)
+        {
+            bool on = x.Letter == d.Letter;
+            b.BorderBrush = (System.Windows.Media.Brush)FindResource(on ? "Cyan" : "Line");
+            b.Foreground = (System.Windows.Media.Brush)FindResource(on ? "Cyan" : "Text");
+        }
+        UpdateNumbers();
+    }
     private void MemDown_Click(object s, RoutedEventArgs e) { _mem = Math.Max(MinMem, _mem - (_mem > 8 ? 2 : 1)); UpdateNumbers(); }
     private void MemUp_Click(object s, RoutedEventArgs e) { _mem = Math.Min(MaxMem, _mem + (_mem >= 8 ? 2 : 1)); UpdateNumbers(); }
     private void CpuDown_Click(object s, RoutedEventArgs e) { _cpu = Math.Max(MinCpu, _cpu - 1); UpdateNumbers(); }
@@ -76,7 +112,7 @@ public partial class CreateWindow : Window
         Cursor = Cursors.Wait;
         try
         {
-            var r = await PipeClient.SendAsync(new PipeRequest(Commands.Create, name) { MemoryGB = _mem, Cpu = _cpu, DiskGB = _disk == ZygoteDiskGB ? null : _disk }, 15_000);
+            var r = await PipeClient.SendAsync(new PipeRequest(Commands.Create, name) { MemoryGB = _mem, Cpu = _cpu, DiskGB = _disk == ZygoteDiskGB ? null : _disk, Drive = _drive }, 15_000);
             if (r.Ok) { _busy = false; DialogResult = true; return; }
             ShowError(r.Error ?? L.T("The service did not accept the creation."));
         }

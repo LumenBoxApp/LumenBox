@@ -801,9 +801,17 @@ function Uninstall-LumenBoxHost {
     [CmdletBinding()] param()
     Assert-LbAdmin
     $c = Get-LumenBoxConfig; $p = Get-LbPaths
+    # The other drives with users (<X>:\LumenBox\instances): emptied below, removed at the end if nothing else is left.
+    $otherDirs = @(Get-ChildItem -LiteralPath $p.Instances -Force -Directory -ErrorAction SilentlyContinue |
+        Where-Object LinkType -eq 'Junction' | ForEach-Object { Split-Path ([string]@($_.Target)[0]) -Parent } | Select-Object -Unique)
     foreach ($i in @(Get-LbAllInstances)) {
         Write-LbInfo "Deleting the user '$($i.Name)'..."
         try { Remove-LumenBox -Name $i.Name -Force } catch { Write-Warning "I couldn't delete '$($i.Name)': $(Get-LbErrorText $_)" }
+    }
+    foreach ($o in $otherDirs) {
+        foreach ($d in $o, (Split-Path $o -Parent)) {
+            if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue }
+        }
     }
     try {
         $net = Get-LbLiteNetwork
@@ -1431,6 +1439,66 @@ function New-LumenBoxZygote {
 
 function Get-LbInstanceDir { param([string]$Name) Join-Path (Get-LbPaths).Instances $Name.ToLower() }
 
+# A user's folder (its disk, snapshots and its layer of the game library) can be on another drive: then
+# <StorageRoot>\instances\<n> is a junction to <X>:\LumenBox\instances\<n>, so every path keeps going through the data folder.
+
+function Get-LbInstanceTarget {
+    <# Where the junction of a user on another drive points to; $null if its folder is a normal one (or doesn't exist). #>
+    param([string]$Name)
+    $item = Get-Item -LiteralPath (Get-LbInstanceDir $Name) -Force -ErrorAction SilentlyContinue
+    if ($item -and $item.LinkType -eq 'Junction') { return [string]@($item.Target)[0] }
+    $null
+}
+
+function Get-LbRootDrive { (Get-LbPaths).Root.Substring(0, 1).ToUpper() }
+
+function Get-LbInstanceDrive {
+    param([string]$Name)
+    $t = Get-LbInstanceTarget $Name
+    if ($t) { $t.Substring(0, 1).ToUpper() } else { Get-LbRootDrive }
+}
+
+function Assert-LbUserDrive {
+    <# A drive that can hold users: a fixed disk with NTFS or ReFS. Returns its volume. #>
+    param([string]$Drive)
+    $vol = Get-Volume -DriveLetter $Drive -ErrorAction SilentlyContinue
+    if (-not $vol) { throw "The drive ${Drive}: doesn't exist." }
+    if ($vol.DriveType -ne 'Fixed') { throw "The drive ${Drive}: is not a fixed disk." }
+    if ($vol.FileSystemType -notin 'NTFS', 'ReFS') { throw "The drive ${Drive}: has to be NTFS or ReFS (it is $($vol.FileSystemType))." }
+    $vol
+}
+
+function New-LbDriveInstancesDir {
+    <# <X>:\LumenBox\instances: administrators and SYSTEM write; the rest only read (nothing inherited from the drive). #>
+    param([string]$Drive)
+    $dir = "${Drive}:\LumenBox\instances"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    Set-Acl -LiteralPath $dir -AclObject $acl
+    $dir
+}
+
+function Get-LbFolderBytes { param([string]$Path) [long](Get-ChildItem -LiteralPath $Path -Recurse -Force -File | Measure-Object Length -Sum).Sum }
+
+function Remove-LbEmptyDriveDirs {
+    <# After a user left another drive: <X>:\LumenBox\instances and <X>:\LumenBox, if nothing else is left in them. #>
+    param([string]$Target)
+    foreach ($d in (Split-Path $Target -Parent), (Split-Path (Split-Path $Target -Parent) -Parent)) {
+        if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue }
+    }
+}
+function Remove-LbJunction {
+    <# Deletes only the junction, never what it points to. #>
+    param([string]$Path)
+    [IO.Directory]::Delete($Path, $false)
+}
+
 function Read-LbInstance {
     param([string]$Name)
     $f = Join-Path (Get-LbInstanceDir $Name) 'instance.json'
@@ -1780,7 +1848,9 @@ function New-LumenBox {
         [string]$Template,
         [string]$CloneFrom,
         [string]$BackupPath,
-        [Security.SecureString]$BackupPassword
+        [Security.SecureString]$BackupPassword,
+        # Drive for its folder (disk, snapshots): '' or the data folder's drive = in the data folder. Only for lightweight VMs.
+        [ValidatePattern('^$|^[A-Za-z]$')][string]$Drive = ''
     )
     Assert-LbAdmin
     $c = Get-LumenBoxConfig; $p = Get-LbPaths
@@ -1868,6 +1938,18 @@ function New-LumenBox {
     }
     foreach ($k in $rest.Keys) { $fields[$k] = $rest[$k] }
     $inst = [pscustomobject]$fields
+    $Drive = $Drive.ToUpper()
+    if ($Drive -and $Drive -ne (Get-LbRootDrive)) {
+        if (-not $hcs) { throw 'Only light VMs can be on another drive.' }
+        [void](Assert-LbUserDrive $Drive)
+        $target = Join-Path (New-LbDriveInstancesDir $Drive) $Name
+        # What a failed creation with this name left there.
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+        New-Item -ItemType Directory -Force $target | Out-Null
+        New-Item -ItemType Directory -Force $p.Instances | Out-Null
+        New-Item -ItemType Junction -Path (Get-LbInstanceDir $Name) -Target $target | Out-Null
+        Write-LbInfo "Its disk goes on ${Drive}: ($target)."
+    }
     Save-LbInstance $inst
     } finally { try { $alloc.ReleaseMutex() } catch { }; $alloc.Dispose() }
     try {
@@ -2099,11 +2181,76 @@ function Remove-LumenBox {
         }
     }
     if ($i) { Remove-LbInstancePorts -Instance $i }
+    # On another drive: first its folder there, then the junction (never Remove-Item -Recurse on the junction).
+    $target = Get-LbInstanceTarget $Name
     # Right after the VM shuts down, its process can take a moment to release the disk.
-    for ($t = 0; (Test-Path $dir) -and $t -lt 15; $t++) {
-        try { Remove-Item $dir -Recurse -Force -ErrorAction Stop } catch { if ($t -eq 14) { throw } ; Start-Sleep -Seconds 2 }
+    $real = if ($target) { $target } else { $dir }
+    for ($t = 0; (Test-Path -LiteralPath $real) -and $t -lt 15; $t++) {
+        try { Remove-Item -LiteralPath $real -Recurse -Force -ErrorAction Stop } catch { if ($t -eq 14) { throw } ; Start-Sleep -Seconds 2 }
+    }
+    if ($target) {
+        Remove-LbJunction $dir
+        Remove-LbEmptyDriveDirs $target
+
     }
     Write-LbInfo "'$Name' deleted."
+}
+
+function Move-LumenBox {
+    <#
+        Moves a user's folder (its disk, snapshots and its layer of the game library) to another drive. It has to be off.
+        On another drive the data folder keeps a junction to it, so nothing else changes; moved back to the data folder's
+        drive it is a normal folder again. The base image (Zygote), templates and the game library stay where they are.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidatePattern('^[A-Za-z]$')][string]$Drive)
+    Assert-LbAdmin
+    $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Only light VMs can be moved to another drive.' }
+    Assert-LbInstanceOff $i
+    $Name = $Name.ToLower(); $Drive = $Drive.ToUpper()
+    $dir = Get-LbInstanceDir $Name
+    $target = Get-LbInstanceTarget $Name
+    $from = if ($target) { $target } else { $dir }
+    if ($from.Substring(0, 1).ToUpper() -eq $Drive) { Write-LbInfo "'$Name' is already on ${Drive}:."; return }
+    $vol = Assert-LbUserDrive $Drive
+    $bytes = Get-LbFolderBytes $from
+    if ($bytes + 2GB -gt $vol.SizeRemaining) {
+        throw ("The drive {0}: has {1:N1} GB free and '{2}' takes {3:N1} GB." -f $Drive, ($vol.SizeRemaining / 1GB), $Name, ($bytes / 1GB))
+    }
+    $toOther = $Drive -ne (Get-LbRootDrive)
+    $dest = if ($toOther) { Join-Path (New-LbDriveInstancesDir $Drive) $Name } else { "$dir.moving" }
+    # A copy left by a move that didn't finish (the user's folder is still $from).
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+
+    Write-LbInfo ("Copying '{0}' ({1:N1} GB) to {2}: (it can take a few minutes)..." -f $Name, ($bytes / 1GB), $Drive)
+    # /COPY:DATSO keeps the permissions (the VM's on its disk); /XJ doesn't follow junctions inside.
+    & robocopy.exe $from $dest /E /COPY:DATSO /DCOPY:DAT /R:2 /W:2 /XJ /NP /NFL /NDL /NJH /NJS | Out-Null
+    $rc = $LASTEXITCODE
+    $copied = if (Test-Path -LiteralPath $dest) { Get-LbFolderBytes $dest } else { 0 }
+    if ($rc -ge 8 -or $copied -ne $bytes) {
+        Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue
+        throw "The copy failed (robocopy $rc, $copied of $bytes bytes). Nothing was changed."
+    }
+
+    # From here the copy becomes the user's folder.
+    $old = if ($target) { $target } else { "$dir.old" }
+    if ($target) { Remove-LbJunction $dir } else { Rename-Item -LiteralPath $dir -NewName "$Name.old" }
+    try {
+        if ($toOther) { New-Item -ItemType Junction -Path $dir -Target $dest | Out-Null }
+        else { Rename-Item -LiteralPath $dest -NewName $Name }
+    } catch {
+        $err = $_
+        # As it was before.
+        if ($target) { New-Item -ItemType Junction -Path $dir -Target $target | Out-Null } else { Rename-Item -LiteralPath "$dir.old" -NewName $Name }
+        Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue
+        throw $err
+    }
+    Write-LbInfo 'Deleting the old copy...'
+    try { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "I couldn't delete the old copy in ${old}: $(Get-LbErrorText $_). You can delete it by hand." }
+    if ($target) { Remove-LbEmptyDriveDirs $target }
+    Write-LbInfo "'$Name' is now on ${Drive}:."
 }
 
 function Get-LumenBoxCredential {
@@ -3197,7 +3344,7 @@ function Update-LbLiteCpuLimits {
 
 Export-ModuleMember -Function @(
     'Get-LumenBoxConfig', 'Test-LumenBoxHost', 'Initialize-LumenBoxHost', 'Uninstall-LumenBoxHost', 'New-LumenBoxZygote',
-    'New-LumenBox', 'Get-LumenBox', 'Start-LumenBox', 'Stop-LumenBox', 'Reset-LumenBox', 'Remove-LumenBox',
+    'New-LumenBox', 'Get-LumenBox', 'Start-LumenBox', 'Stop-LumenBox', 'Reset-LumenBox', 'Remove-LumenBox', 'Move-LumenBox',
     'Get-LumenBoxCredential', 'Invoke-LumenBoxCommand', 'Enter-LumenBox', 'Connect-LumenBox',
     'Update-LumenBoxGpuDriver', 'Update-LumenBoxGuest', 'Optimize-LumenBoxMemory', 'Install-LumenBoxAudio', 'Resize-LumenBoxDisk', 'Set-LumenBoxPort', 'Set-LumenBoxResources',
     'Invoke-LumenBoxRescue', 'Get-LumenBoxWarp', 'Set-LumenBoxWarp', 'Enable-LumenBoxRemote', 'Disable-LumenBoxRemote',

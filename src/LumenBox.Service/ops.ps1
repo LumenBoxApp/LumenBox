@@ -7,7 +7,7 @@
 param(
     [Parameter(Mandatory)][string]$Module,
     [Parameter(Mandatory)][ValidateSet('start', 'stop', 'restart', 'pair', 'create', 'delete', 'resize', 'port', 'optimize', 'kill', 'resources', 'rescue', 'prepare', 'update', 'remote', 'remote-off',
-        'snapshot', 'snapshot-restore', 'snapshot-delete', 'template', 'template-delete', 'backup', 'library', 'library-create', 'library-delete', 'library-edit', 'library-done', 'limits')][string]$Op,
+        'snapshot', 'snapshot-restore', 'snapshot-delete', 'template', 'template-delete', 'backup', 'library', 'library-create', 'library-delete', 'library-edit', 'library-done', 'limits', 'move')][string]$Op,
     # '@setup' = prepare the PC (Op prepare), '@library' = the game library and '@templates' = templates: they belong to no user.
     [Parameter(Mandatory)][ValidatePattern('^(@setup|@library|@templates|[a-z][a-z0-9-]{1,10})$')][string]$Name,
     [string]$Label,                             # snapshot and template: name to show
@@ -29,6 +29,7 @@ param(
     [ValidateRange(1, 16)][int]$Cpu = 4,        # create
     [ValidateRange(0, 4096)][int]$DiskGB = 0,   # create (0 = the Zygote's) and resize
     [ValidateRange(0, 49100)][int]$Port = 0,    # port: new base port
+    [ValidatePattern('^$|^[A-Z]$')][string]$Drive = '',   # create and move: drive for the user's folder
     [string]$CacheDir,                          # create and resize: where to leave disk.json (used and free space of C:)
     [ValidateSet('', 'SyncKey', 'Sunshine', 'Logoff', 'Reboot', 'Processes', 'Kill')][string]$Action = '',   # rescue
     [int]$ProcessId = 0                         # rescue Kill
@@ -226,7 +227,8 @@ try {
             elseif ($CloneFrom) { $from.CloneFrom = $CloneFrom; Write-Line 'INFO' "Creating '$Name' as a copy of '$CloneFrom'..." }
             elseif ($BackupPath) { $from.BackupPath = $BackupPath; $from.BackupPassword = $backupPassword; Write-Line 'INFO' "Restoring the backup $BackupPath as '$Name'..." }
             else { Write-Line 'INFO' "Creating '$Name' with $MemoryGB GB of RAM, $Cpu CPUs and $diskTxt..." }
-            if ($from.Count) {
+            if ($Drive) { $from.Drive = $Drive }
+            if ($from.Count -and -not ($from.Count -eq 1 -and $Drive)) {
                 # A copy keeps the RAM, CPUs and disk of what it comes from.
                 New-LumenBox -Name $Name @from *>&1 | ForEach-Object { Write-Record $_ }
                 Write-Line 'INFO' 'First start: it takes its own identity (network, name, Sunshine) and restarts once (2-3 minutes).'
@@ -235,7 +237,7 @@ try {
                 Write-Result $r[0] $r[1]
                 break
             }
-            New-LumenBox -Name $Name -MemoryGB $MemoryGB -Cpu $Cpu -DiskGB $DiskGB *>&1 | ForEach-Object { Write-Record $_ }
+            New-LumenBox -Name $Name -MemoryGB $MemoryGB -Cpu $Cpu -DiskGB $DiskGB @from *>&1 | ForEach-Object { Write-Record $_ }
             Write-Line 'INFO' 'First start: installs Sunshine, the virtual display and audio (about 4-5 minutes).'
             $r = Invoke-StartAndWait (Get-Info) "Created and ready for Moonlight. Pair your Moonlight with the 'Pair Moonlight' button."
             if (-not $r[0]) { $r[1] = "Created, but the first start didn't finish well: $($r[1])" }
@@ -389,6 +391,12 @@ try {
             $dir = & $m { param($n) Get-LbInstanceDir $n } $Name
             if (Test-Path $dir) { Write-Result $false "It could not be fully deleted: the folder $dir is left." }
             else { Write-Result $true "'$Name' deleted with all its data." }
+        }
+        'move' {
+            Invoke-OffChange 'move it to another drive' {
+                Move-LumenBox -Name $Name -Drive $Drive *>&1 | ForEach-Object { Write-Record $_ }
+                "Moved to ${Drive}:."
+            } 'It was not moved'
         }
         'snapshot' {
             Invoke-OffChange 'take a snapshot' {

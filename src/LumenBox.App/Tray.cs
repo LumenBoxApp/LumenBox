@@ -19,6 +19,12 @@ public sealed class Tray : IDisposable
         _exit = exit;
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(L.T("Open LumenBox"), null, (_, _) => _show());
+        _download = new Forms.ToolStripMenuItem { Visible = false };
+        _download.Click += (_, _) => { if (_downloadUrl is not null) OpenUrl(_downloadUrl); };
+        menu.Items.Add(_download);
+        var check = new Forms.ToolStripMenuItem(L.T("Check for new versions")) { CheckOnClick = true, Checked = UpdateCheck.Enabled };
+        check.CheckedChanged += (_, _) => { UpdateCheck.Enabled = check.Checked; UpdateCheckChanged?.Invoke(check.Checked); };
+        menu.Items.Add(check);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(L.T("Exit the app (users stay on)"), null, (_, _) => _exit());
         _icon = new Forms.NotifyIcon
@@ -48,6 +54,26 @@ public sealed class Tray : IDisposable
 
     public void Notify(string title, string text, bool error = false) =>
         _icon.ShowBalloonTip(6000, title, text.Length > 250 ? text[..250] + "…" : text, error ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
+
+    private readonly Forms.ToolStripMenuItem _download;
+    private string? _downloadUrl;
+
+    /// <summary>The user turned "Check for new versions" on or off.</summary>
+    public event Action<bool>? UpdateCheckChanged;
+
+    /// <summary>Shows (or hides, with null) "Download LumenBox X" in the menu.</summary>
+    public void SetUpdate(UpdateCheck.Release? r)
+    {
+        _downloadUrl = r?.Url;
+        _download.Visible = r is not null;
+        if (r is not null) _download.Text = L.T("Download LumenBox {0}", UpdateCheck.Format(r.Version));
+    }
+
+    public static void OpenUrl(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { }
+    }
 
     public void Dispose()
     {

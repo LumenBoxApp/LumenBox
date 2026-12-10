@@ -29,6 +29,7 @@ Measured with an RTX 4070 and Windows 11 26H2 in the guest:
 
 In both kinds:
 - **Disk.** Each user has a **differencing** disk on top of a common base image (the *Zygote*), so it only takes what changes from it.
+- **Other drives.** A lightweight user's folder (disk, snapshots, its layer of the game library) can be on another fixed NTFS or ReFS drive: `New-LumenBox -Drive E` or `Move-LumenBox -Name player2 -Drive E`. It goes to `E:\LumenBox\instances\<user>` (with the data folder's permissions), and `<data folder>\instances\<user>` becomes a junction to it, so every path keeps going through the data folder. Moving it back to the data folder's drive makes it a normal folder again. The Zygote, templates and the game library always stay in the data folder.
 - **Network.**
   - The host is .1 on its network and users start at .10.
   - The host forwards each user's Sunshine ports, always below 49152. Hyper-V reserves random blocks above that number.
@@ -92,6 +93,7 @@ Install-LumenBoxAudio -Name player2            # gives sound to a running user (
 Set-LumenBoxWarp -FromFile token.json          # Cloudflare Zero Trust organization and service token (once)
 Enable-LumenBoxRemote -Name player2            # installs WARP inside the user to play from outside
 Disable-LumenBoxRemote -Name player2           # removes it
+Move-LumenBox -Name player2 -Drive E           # moves its disk to another drive (with the user off)
 
 # Snapshots, templates, copies and backups (lightweight VMs, with the user off)
 New-LumenBoxSnapshot -Name player2 -Label 'Before the mods'

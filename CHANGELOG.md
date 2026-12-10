@@ -1,5 +1,10 @@
 # LumenBox changelog
 
+## Unreleased
+
+- The app tells you when a new version of LumenBox is out: a link under the title and a notice in the tray, checked on GitHub when the app starts and once a day. It only opens the download page; nothing is downloaded or installed on its own. Turn it off in the tray menu (“Check for new versions”).
+- Users can live on other drives. When you create a user (also from a template, a copy or a backup), pick the drive for its disk; “More › Move to another drive” moves an existing one (if it is on, it shuts down, moves and starts again). Its disk, snapshots and its part of the game library go to `<drive>:\LumenBox\instances`; the Windows base image, templates and the game library stay in the data folder. The DISK summary shows the free space of every drive with users.
+
 ## 1.0.0 (2026-12-07)
 
 First release. Installer: `LumenBox-Setup-1.0.0.exe`. LumenBox is free software under the GPL-3.0.

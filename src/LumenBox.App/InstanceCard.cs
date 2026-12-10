@@ -284,7 +284,9 @@ public sealed class InstanceCard : INotifyPropertyChanged
         var parts = new List<string>();
         if (s.DiskReadUtc is DateTime rd) parts.Add(L.T("read ") + Ago(rd));
         else parts.Add(L.T("read while the user is on"));
-        parts.Add(s.DiskFileGB is double fg ? L.T("takes {0} GB on the PC", fg.ToString("0.0", Ui)) : L.T("on the PC: not available"));
+        parts.Add(s.DiskFileGB is double fg
+            ? (s.Drive is { } dr ? L.T("takes {0} GB on {1}", fg.ToString("0.0", Ui), dr) : L.T("takes {0} GB on the PC", fg.ToString("0.0", Ui)))
+            : L.T("on the PC: not available"));
         DiskDetail = string.Join("  ·  ", parts);
 
         // Sunshine

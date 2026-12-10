@@ -35,6 +35,10 @@ public partial class MainWindow : Window
 
         // Tray: closing the window doesn't close the app (it reports results); "Exit" does.
         _tray = new Tray(ShowFromTray, ExitApp);
+        // New versions on GitHub: shortly after starting and then once a day.
+        _tray.UpdateCheckChanged += on => { if (on) _ = CheckUpdateAsync(); else ShowUpdate(null); };
+        _updateTimer.Tick += async (_, _) => { _updateTimer.Interval = TimeSpan.FromHours(24); await CheckUpdateAsync(); };
+        _updateTimer.Start();
         // When signing out or shutting down the PC it must not hide: that would block the shutdown.
         Application.Current.SessionEnding += (_, _) => { _exiting = true; _tray.Dispose(); };
         Closing += (_, e) =>
@@ -53,6 +57,28 @@ public partial class MainWindow : Window
 
     private readonly Tray _tray;
     private bool _exiting, _trayHintShown;
+
+    private readonly DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromSeconds(20) };
+    private UpdateCheck.Release? _update;
+
+    private async Task CheckUpdateAsync()
+    {
+        var r = await UpdateCheck.CheckAsync();
+        if (r is null) { if (!UpdateCheck.Enabled) ShowUpdate(null); return; }   // on a network error, whatever was found stays
+        ShowUpdate(r);
+        if (UpdateCheck.MarkNotified(r))
+            _tray.Notify(L.T("LumenBox {0} is available", UpdateCheck.Format(r.Version)), L.T("Open LumenBox to see what’s new and download it."));
+    }
+
+    private void ShowUpdate(UpdateCheck.Release? r)
+    {
+        _update = r;
+        _tray.SetUpdate(r);
+        UpdateButton.Visibility = r is null ? Visibility.Collapsed : Visibility.Visible;
+        if (r is not null) UpdateText.Text = L.T("LumenBox {0} is available", UpdateCheck.Format(r.Version));
+    }
+
+    private void NewVersion_Click(object sender, RoutedEventArgs e) => Tray.OpenUrl(_update?.Url ?? UpdateCheck.ReleasesPage);
 
     /// <summary>Start with Windows: no window, only the tray icon (and its notifications).</summary>
     public void StartHidden()
@@ -221,6 +247,7 @@ public partial class MainWindow : Window
         EmptyBox.Visibility = _cards.Count == 0 && list.BaseImageReady ? Visibility.Visible : Visibility.Collapsed;
         NewUserButton.IsEnabled = list.BaseImageReady && list.Setup is null;
         _lastList = list;
+        Drives = list.Drives;
 
         // Summary. If a value of any running user is unknown, "+?" says so.
         var real = list.Instances.Where(i => !i.Placeholder).ToList();
@@ -286,10 +313,19 @@ public partial class MainWindow : Window
                       L.T("On the PC they take {0} GB: their disks {1} GB + the shared base (Zygote) {2} GB.", onHost.ToString("0.0", Ui), (onHost - (list.ZygoteFileGB ?? 0)).ToString("0.0", Ui), (list.ZygoteFileGB ?? 0).ToString("0.0", Ui));
         if (list.StorageFreeGB is double f2 && list.StorageTotalGB is double t2)
             diskTip += L.T("\n{0} has {1} GB free of {2} GB.", list.StorageDrive, f2.ToString("0.0", Ui), t2.ToString("0", Ui));
+        // Other drives with users: their free space too.
+        foreach (var d in list.Drives.Where(d => !d.IsDataDrive && real.Any(i => i.Drive == d.Letter)))
+        {
+            StatDiskSub.Text += L.T(" · {0} {1} free", d.Letter, d.FreeGB.ToString("0", Ui));
+            diskTip += L.T("\n{0} has {1} GB free of {2} GB.", d.Letter, d.FreeGB.ToString("0.0", Ui), d.TotalGB.ToString("0", Ui));
+        }
         StatDiskSub.ToolTip = StatDisk.ToolTip = diskTip;
     }
 
     private ListResult? _lastList;
+
+    /// <summary>Drives that can hold users (from the last list), for the windows that pick one.</summary>
+    public static IReadOnlyList<StorageDriveInfo> Drives { get; private set; } = [];
 
     // ── Prepare the PC (first time) ──
 

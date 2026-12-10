@@ -144,6 +144,7 @@ sealed class Operations(Settings settings)
         OperationKinds.TemplateDelete => "delete a template",
         OperationKinds.Backup => "back it up",
         OperationKinds.Limits => "change the limits",
+        OperationKinds.Move => "move it to another drive",
         OperationKinds.Library => "change the game library",
         OperationKinds.LibraryCreate => "create the game library",
         OperationKinds.LibraryDelete => "delete the game library",

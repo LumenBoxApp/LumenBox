@@ -58,6 +58,14 @@
         <local:DiskSizePicker x:Name="DiskPicker" Margin="0,8,0,0"/>
         <TextBlock x:Name="DiskHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,6,0,16"/>
 
+        <!-- Drive for its disk (only with more than one drive that can hold users) -->
+        <StackPanel x:Name="DriveBox" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Label}" Text="{l:T 'SAVE ITS DISK ON'}"/>
+            <WrapPanel x:Name="DrivePanel" Margin="0,8,-8,0"/>
+            <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,2,0,16"
+                       Text="{l:T 'Its disk, snapshots and its part of the game library go there. The Windows base image stays in the data folder. You can move it later.'}"/>
+        </StackPanel>
+
         <Border CornerRadius="12" Padding="14,11" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,16">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="{StaticResource Cyan}"

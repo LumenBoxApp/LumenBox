@@ -32,6 +32,8 @@ public partial class MainWindow
         menu.Items.Add(Item(L.T("Make a copy…"), "\uE8C8", () => ShowTool(new CopyWindow(CopyWindow.Kind.Clone, card.Name, card.Title, Names())),
             change && off, off ? null : L.T("Shut it down first: its disk is copied with it off.")));
         menu.Items.Add(Item(L.T("Back up…"), "\uE78C", () => ShowTool(new BackupWindow(card)), change));
+        if (Drives.Count > 1)
+            menu.Items.Add(Item(L.T("Move to another drive…"), "", () => ShowTool(new MoveWindow(card)), change && lib?.EditingBy != card.Name));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L.T("CPU limit and priority…"), "\uE9D9", () => ShowTool(new LimitsWindow(card)), change));
         menu.Items.Add(Item(L.T("Start and shut down by itself…"), "\uE7E8", () => ShowTool(new OnDemandWindow(card)), card.CanMore));
@@ -154,7 +156,7 @@ public partial class MainWindow
 
     private async Task NewEmptyAsync()
     {
-        var w = new CreateWindow(Names().ToList(), _lastList?.StorageFreeGB, _lastList?.StorageDrive) { Owner = this };
+        var w = new CreateWindow(Names().ToList(), _lastList?.StorageFreeGB, _lastList?.StorageDrive, _lastList?.Drives) { Owner = this };
         if (w.ShowDialog() == true) await RefreshAsync();
     }
 

@@ -106,6 +106,9 @@ public static class Commands
     /// <summary>What a backup folder holds (BackupPath). Message holds a JSON <see cref="BackupInfo"/>.</summary>
     public const string BackupInfo = "backup-info";
 
+    /// <summary>Moves a user's folder (Name) to another drive (Drive, a letter). If it is on, it is shut down and started again.</summary>
+    public const string Move = "move";
+
     // ── Limits, game library and starting on demand ──
     /// <summary>CPU limit (CpuLimit, 10-100 %) and priority (CpuPriority: Low, Normal, High) of a user (Name).</summary>
     public const string Limits = "limits";
@@ -336,6 +339,8 @@ public sealed class PipeRequest
     public string? CpuPriority { get; set; }
     /// <summary>on-demand: minutes with nobody playing before shutting down (0 = never).</summary>
     public int? IdleMinutes { get; set; }
+    /// <summary>create and move: drive letter for the user's folder (null = the data folder's).</summary>
+    public string? Drive { get; set; }
     /// <summary>web-panel.</summary>
     public int? WebPort { get; set; }
     public string? WebPassword { get; set; }
@@ -368,6 +373,8 @@ public sealed class ListResult
     public string? StorageDrive { get; set; }
     public double? StorageFreeGB { get; set; }
     public double? StorageTotalGB { get; set; }
+    /// <summary>Fixed NTFS or ReFS drives of the PC that can hold users (the data folder's first).</summary>
+    public List<StorageDriveInfo> Drives { get; set; } = new();
     /// <summary>Size of the Zygote (the base shared by all users).</summary>
     public double? ZygoteFileGB { get; set; }
 
@@ -451,6 +458,8 @@ public sealed class InstanceStatus
     public DateTime? DiskReadUtc { get; set; }
     /// <summary>What its disk takes on the PC's disk (the disk.vhdx file, not counting the shared Zygote).</summary>
     public double? DiskFileGB { get; set; }
+    /// <summary>Drive its folder is on (e.g. "E:"); null = unknown.</summary>
+    public string? Drive { get; set; }
 
     /// <summary>Starts by itself when the PC turns on.</summary>
     public bool AutoStart { get; set; }
@@ -520,6 +529,7 @@ public static class OperationKinds
     public const string TemplateDelete = "template-delete";
     public const string Backup = "backup";
     public const string Limits = "limits";
+    public const string Move = "move";
     public const string Library = "library";
     public const string LibraryCreate = "library-create";
     public const string LibraryDelete = "library-delete";
@@ -549,4 +559,16 @@ public static class SunshinePorts
     public static int[] Tcp(int basePort) => [basePort - 5, basePort, basePort + 21];
     /// <summary>Video, control, audio and mic.</summary>
     public static int[] Udp(int basePort) => [basePort + 9, basePort + 10, basePort + 11, basePort + 13];
+}
+
+/// <summary>A drive of the PC that can hold users.</summary>
+public sealed class StorageDriveInfo
+{
+    /// <summary>"D:"</summary>
+    public string Letter { get; set; } = "";
+    public string? Label { get; set; }
+    public double FreeGB { get; set; }
+    public double TotalGB { get; set; }
+    /// <summary>The data folder's drive (base image, templates, game library).</summary>
+    public bool IsDataDrive { get; set; }
 }

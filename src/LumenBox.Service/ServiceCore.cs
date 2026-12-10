@@ -129,6 +129,8 @@ sealed partial class ServiceCore(Settings settings)
                 return await PairAsync(req);
             case Commands.Create:
                 return Create(req);
+            case Commands.Move:
+                return Move(req);
             case Commands.Resize:
                 return Resize(req);
             case Commands.SetPort:
@@ -540,19 +542,28 @@ sealed partial class ServiceCore(Settings settings)
         // A copy (of a template, another user or a backup) keeps the RAM, CPUs and disk of what it comes from.
         var (fromArgs, fromEnv, fromError, from) = CreateSource(req);
         if (fromError is not null) return PipeResponse.Fail(fromError);
+        // Another drive for its folder (disk and snapshots); empty or the data folder's = in the data folder.
+        List<string> driveArgs = [];
+        StorageDriveInfo? driveInfo = null;
+        if (!string.IsNullOrWhiteSpace(req.Drive))
+        {
+            var letter = ValidUserDrive(req.Drive, out driveInfo);
+            if (letter is null) return PipeResponse.Fail("Choose a fixed drive with NTFS or ReFS.");
+            if (letter != DataDriveLetter) driveArgs = ["-Drive", letter];
+        }
         if (from is not null)
         {
-            var e = _ops.TryStart(name!, OperationKinds.Create, [.. fromArgs!, "-CacheDir", _ops.LogDir(name!)], out _, fromEnv);
+            var e = _ops.TryStart(name!, OperationKinds.Create, [.. fromArgs!, .. driveArgs, "-CacheDir", _ops.LogDir(name!)], out _, fromEnv);
             if (e is null && _auto.Contains(name!)) TrySetAutoStart(name!, false);
             if (e is null) try { _auto.SetOnDemand(name!, null); } catch { }
             return e is null ? PipeResponse.Done($"Creating '{name}' from {from}. It takes a few minutes.") : PipeResponse.Fail(e);
         }
         int disk = req.DiskGB ?? 0;
         if (disk != 0 && disk is < MinDiskGB or > MaxDiskGB) return PipeResponse.Fail($"The disk has to be between {MinDiskGB} and {MaxDiskGB} GB.");
-        if (disk != 0 && DriveFreeGB() is double free && disk - ZygoteUsedEstimateGB > free)
-            Log.Warn($"'{name}' asks for {disk} GB and the PC's disk has {free:0} GB free (the disk grows on demand).");
+        if (disk != 0 && (driveInfo?.FreeGB ?? DriveFreeGB()) is double free && disk - ZygoteUsedEstimateGB > free)
+            Log.Warn($"'{name}' asks for {disk} GB and its drive has {free:0} GB free (the disk grows on demand).");
         var error = _ops.TryStart(name!, OperationKinds.Create,
-            ["-MemoryGB", mem.ToString(), "-Cpu", cpu.ToString(), "-DiskGB", disk.ToString(), "-CacheDir", _ops.LogDir(name!)]);
+            ["-MemoryGB", mem.ToString(), "-Cpu", cpu.ToString(), "-DiskGB", disk.ToString(), .. driveArgs, "-CacheDir", _ops.LogDir(name!)]);
         // A new user with the name of a deleted one doesn't inherit its "Start with Windows".
         if (error is null && _auto.Contains(name!)) TrySetAutoStart(name!, false);
         if (error is null) try { _auto.SetOnDemand(name!, null); } catch { }
@@ -646,6 +657,7 @@ sealed partial class ServiceCore(Settings settings)
             result.StorageDrive = root.TrimEnd('\\');
             result.StorageFreeGB = Math.Round(drive.AvailableFreeSpace / 1073741824.0, 1);
             result.StorageTotalGB = Math.Round(drive.TotalSize / 1073741824.0, 1);
+            result.Drives = UserDrives();
         }
         catch { }
         try
@@ -815,6 +827,7 @@ sealed partial class ServiceCore(Settings settings)
         s.DiskSizeGB = cache?.SizeGB ?? d.DiskGB;
         s.DiskFreeGB = cache?.FreeGB;
         s.DiskReadUtc = cache?.TimeUtc;
+        s.Drive = InstanceDrive(d.Name);
         try
         {
             var vhd = new FileInfo(Path.Combine(settings.StorageRoot, "instances", d.Name, "disk.vhdx"));

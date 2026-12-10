@@ -26,6 +26,7 @@ sealed class CopyWindow : ToolWindow
     private readonly StackPanel _passwordBox = new() { Visibility = Visibility.Collapsed };
     private readonly Button _create;
     private BackupInfo? _backup;
+    private readonly Choice<string?>? _drive;
 
     /// <param name="source">Template id or user to copy (not for a backup).</param>
     public CopyWindow(Kind kind, string? source, string? sourceTitle, IReadOnlyCollection<string> existingNames)
@@ -73,6 +74,13 @@ sealed class CopyWindow : ToolWindow
         Body.Children.Add(_name);
         _nameHint = Hint(L.T("Lowercase letters, numbers and hyphens; starts with a letter (2-11 characters)."), 16);
         Body.Children.Add(_nameHint);
+
+        _drive = DriveChoice();
+        if (_drive is not null)
+        {
+            Body.Children.Add(Label(L.T("Save its disk on")));
+            Body.Children.Add(_drive.Panel);
+        }
 
         var note = kind switch
         {
@@ -144,7 +152,7 @@ sealed class CopyWindow : ToolWindow
     {
         var name = _name.Text.Trim();
         if (Busy || Problem() is not null) return;
-        var req = new PipeRequest(Commands.Create, name);
+        var req = new PipeRequest(Commands.Create, name) { Drive = _drive?.Value };
         switch (_kind)
         {
             case Kind.Template: req.Template = _source; break;

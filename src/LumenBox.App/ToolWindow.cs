@@ -177,6 +177,22 @@ class ToolWindow : Window
         }
     }
 
+    /// <summary>Text of a drive in the pickers: "E: · 812 GB free".</summary>
+    protected static string DriveText(StorageDriveInfo d) =>
+        L.T("{0} · {1} GB free", d.Letter, d.FreeGB.ToString("0", L.Culture)) + (d.IsDataDrive ? L.T(" (data folder)") : "");
+
+    /// <summary>Choice of the drive for a user's disk; null if the PC has only one drive that can hold users.
+    /// Its value is the letter ("E"), or null for the data folder's drive.</summary>
+    protected static Choice<string?>? DriveChoice(string? current = null)
+    {
+        var drives = MainWindow.Drives;
+        if (drives.Count < 2) return null;
+        var c = new Choice<string?>(drives.Select(d => (DriveText(d), d.IsDataDrive ? null : (string?)d.Letter.TrimEnd(':'))), current);
+        c.Panel.Columns = Math.Min(drives.Count, 2);
+        c.Panel.Rows = 0;
+        return c;
+    }
+
     /// <summary>On/off switch with a text, like the card's “Start with Windows”.</summary>
     protected sealed class Toggle
     {

@@ -91,6 +91,14 @@
                     <TextBlock Text="LumenBox" FontSize="26" FontWeight="Bold" Foreground="{StaticResource BrandGradientH}"/>
                     <TextBlock Text="{l:T 'Isolated users to play through Moonlight'}" Foreground="{StaticResource Muted}" FontSize="12.5"
                                TextWrapping="Wrap" Margin="0,0,12,0"/>
+                    <!-- New version on GitHub (hidden until there is one) -->
+                    <Button x:Name="UpdateButton" Visibility="Collapsed" Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
+                            Margin="-8,2,0,-6" Padding="8,3" Click="NewVersion_Click" ToolTip="{l:T 'Open the download page on GitHub'}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="#2EF2B8" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                            <TextBlock x:Name="UpdateText" FontSize="12" FontWeight="SemiBold" Foreground="#2EF2B8"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </DockPanel>
         </DockPanel>
