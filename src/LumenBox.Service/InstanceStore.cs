@@ -8,7 +8,7 @@ sealed record InstanceDef(string Name, string Backend, string? VmId, string? Ip,
                           int? GuestVersion = null, string[]? GpuDriverDirs = null, string? WarpIp = null, string? WarpDeviceId = null,
                           string? Mac = null, int? CpuLimit = null, string? CpuPriority = null, bool Library = false, string? Template = null, string? DiskParent = null,
                           string? WindowsUser = null, bool ManagedWindowsUser = false, string? LoopbackIp = null,
-                          int? SessionWidth = null, int? SessionHeight = null);
+                          int? SessionWidth = null, int? SessionHeight = null, int? SessionScale = null, string? RenderAdapter = null);
 
 /// <summary>Sunshine web UI account of a user (the password, decrypted).</summary>
 sealed record SunshineLogin(string User, string Password);
@@ -83,7 +83,7 @@ static partial class InstanceStore
             return new InstanceDef(name, backend, Str("VmId"), Str("Ip"), Int("Port"), Int("MemoryGB"), null, Int("Cpu"), Int("DiskGB"), Int("GuestVersion"), dirs, Str("WarpIp"), Str("WarpDeviceId"),
                                    Str("Mac"), Int("CpuLimit"), Str("CpuPriority"), r.TryGetProperty("Library", out var lib) && lib.ValueKind == JsonValueKind.True, Str("Template"), Str("DiskParent"),
                                    Str("WindowsUser"), r.TryGetProperty("ManagedWindowsUser", out var mu) && mu.ValueKind == JsonValueKind.True, Str("LoopbackIp"),
-                                   Int("SessionWidth"), Int("SessionHeight"));
+                                   Int("SessionWidth"), Int("SessionHeight"), Int("SessionScale"), Str("RenderAdapter"));
         }
         catch (Exception ex)
         {

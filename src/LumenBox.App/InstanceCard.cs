@@ -427,7 +427,7 @@ public sealed class InstanceCard : INotifyPropertyChanged
         bool hcs = s.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase);
         bool session = s.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
         CanMore = s.Error is null && !s.Placeholder && (hcs || session) && !_sending;
-        CanChange = s.Error is null && !s.Placeholder && hcs && !_sending && s.Operation is null && s.State is VmStates.Running or VmStates.Off;
+        CanChange = s.Error is null && !s.Placeholder && (hcs || session) && !_sending && s.Operation is null && s.State is VmStates.Running or VmStates.Off;
         CanKick = s.Stream is not null && s.Operation is null && !_sending && (hcs || session);
 
         if (s.State != VmStates.Running || s.Error is not null) PlayingText = "";

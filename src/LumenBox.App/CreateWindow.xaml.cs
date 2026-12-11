@@ -30,7 +30,8 @@ public partial class CreateWindow : Window
         IReadOnlyList<StorageDriveInfo>? drives = null,
         bool baseImageReady = true,
         IReadOnlyList<string>? localUsers = null,
-        SessionCapabilities? sessionCapabilities = null)
+        SessionCapabilities? sessionCapabilities = null,
+        IReadOnlyList<string>? renderAdapters = null)
     {
         InitializeComponent();
         MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
@@ -52,6 +53,10 @@ public partial class CreateWindow : Window
             ExistingAccountBtn.ToolTip = L.T("No existing local Windows accounts were found.");
             ToolTipService.SetShowOnDisabled(ExistingAccountBtn, true);
         }
+
+        RenderAdapterCombo.Items.Add(L.T("Automatic"));
+        foreach (var gpu in renderAdapters ?? []) RenderAdapterCombo.Items.Add(gpu);
+        RenderAdapterCombo.SelectedIndex = 0;
 
         VmModeBtn.IsEnabled = _baseImageReady;
         if (!_baseImageReady)
@@ -273,6 +278,7 @@ public partial class CreateWindow : Window
         NewAccountBtn.IsEnabled = enabled;
         ExistingAccountBtn.IsEnabled = enabled && ExistingUserCombo.Items.Count > 0;
         ExistingUserCombo.IsEnabled = ExistingPasswordBox.IsEnabled = enabled && !_testingCreds;
+        RenderAdapterCombo.IsEnabled = enabled;
         VmOptionsPanel.IsEnabled = enabled;
     }
 
@@ -296,6 +302,7 @@ public partial class CreateWindow : Window
                     Backend = Backends.Session,
                     WindowsUser = _useExistingAccount ? ExistingUserCombo.SelectedItem as string : null,
                     WindowsPassword = _useExistingAccount ? ExistingPasswordBox.Password : null,
+                    RenderAdapter = RenderAdapterCombo.SelectedIndex > 0 ? RenderAdapterCombo.SelectedItem as string : null,
                 };
             }
             else

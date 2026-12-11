@@ -139,6 +139,8 @@ public static class Commands
     public const string AssignGamepad = "assign-gamepad";
     /// <summary>Sets a Session user's RDP desktop resolution (Width, Height).</summary>
     public const string SetDisplay = "display";
+    /// <summary>Resizes a running Session user's RDP display live (Width, Height), called by Sunshine prep_cmd on Moonlight connect.</summary>
+    public const string ResizeSession = "session-resize";
     /// <summary>Lists paired Moonlight clients from a user's Sunshine instance.</summary>
     public const string Clients = "clients";
     /// <summary>Unpairs a Moonlight client by UUID (Name, ClientUuid).</summary>
@@ -398,9 +400,12 @@ public sealed class PipeRequest
     /// <summary>assign-gamepad: PnP device instance ID and target ("", "console", or instance name).</summary>
     public string? GamepadId { get; set; }
     public string? GamepadTarget { get; set; }
-    /// <summary>display: Session desktop resolution.</summary>
+    /// <summary>display: Session desktop resolution (0 = Automatic / match Moonlight) and DPI scale (0 = Automatic, or 100..200).</summary>
     public int? Width { get; set; }
     public int? Height { get; set; }
+    public int? Scale { get; set; }
+    /// <summary>create / display (Session backend): preferred DXGI GPU render adapter (empty = Automatic).</summary>
+    public string? RenderAdapter { get; set; }
     /// <summary>unpair-client: Sunshine client UUID.</summary>
     public string? ClientUuid { get; set; }
 
@@ -461,6 +466,8 @@ public sealed class ListResult
     public List<string> LocalUsers { get; set; } = new();
     /// <summary>Host readiness for concurrent Windows user sessions (TermService, TermWrap/multi-session, Sunshine MSI).</summary>
     public SessionCapabilities? SessionCapabilities { get; set; }
+    /// <summary>Hardware DXGI GPU render adapters detected on the host PC (for Session Render Adapter selection).</summary>
+    public List<string> RenderAdapters { get; set; } = new();
 }
 
 public static class VmStates
@@ -563,9 +570,13 @@ public sealed class InstanceStatus
     public string? WindowsUser { get; set; }
     /// <summary>For Session backend: active Windows Session ID when running.</summary>
     public int? SessionId { get; set; }
-    /// <summary>For Session backend: configured desktop width/height (default 1920x1080).</summary>
+    /// <summary>For Session backend: configured initial desktop width/height (null = Automatic / match Moonlight).</summary>
     public int? SessionWidth { get; set; }
     public int? SessionHeight { get; set; }
+    /// <summary>For Session backend: configured RDP display DPI scale % (null = Automatic: 100% 1080p, 125% 2K, 150% 4K).</summary>
+    public int? SessionScale { get; set; }
+    /// <summary>For Session backend: preferred DXGI GPU render adapter (null = Automatic).</summary>
+    public string? RenderAdapter { get; set; }
 }
 
 public static class OutdatedParts

@@ -186,13 +186,37 @@ sealed partial class ServiceCore(Settings settings)
                 if (!InstanceStore.IsValidName(name)) return PipeResponse.Fail("Invalid user name.");
                 var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
                 if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
-                if (!IsSession(def)) return PipeResponse.Fail("Resolution settings are only needed for Windows user sessions.");
+                if (!IsSession(def)) return PipeResponse.Fail("Display settings are only available for Windows user sessions.");
+                int? w = req.Width is > 0 ? req.Width : null;
+                int? h = req.Height is > 0 ? req.Height : null;
+                if ((w is null) != (h is null)) return PipeResponse.Fail("Invalid resolution.");
+                if (w is int wi && h is int hi && (wi is < 800 or > 7680 || hi is < 600 or > 4320))
+                    return PipeResponse.Fail("Invalid resolution.");
+                int? scale = req.Scale is > 0 ? req.Scale : null;
+                if (scale is int sc && (sc is < 100 or > 250 || sc % 25 != 0))
+                    return PipeResponse.Fail("Invalid display scale.");
+                string? adapter = req.RenderAdapter is null
+                    ? def.RenderAdapter
+                    : (string.IsNullOrWhiteSpace(req.RenderAdapter) ? null : req.RenderAdapter.Trim());
+                if (adapter is { Length: > 160 } || (adapter is not null && adapter.Any(char.IsControl)))
+                    return PipeResponse.Fail("Invalid render adapter.");
+                bool resSame = def.SessionWidth == w && def.SessionHeight == h;
+                bool scaleSame = def.SessionScale == scale;
+                bool gpuSame = string.Equals(def.RenderAdapter, adapter, StringComparison.OrdinalIgnoreCase);
+                if (resSame && scaleSame && gpuSame)
+                    return PipeResponse.Fail($"'{name}' already uses those display settings.");
+                var err = _ops.TryStartNative(name!, OperationKinds.Display, (log, ct) => _sessions.SetDisplayAsync(def, w, h, scale, adapter, log, ct));
+                return err is null ? PipeResponse.Done($"Updating display settings for '{name}'.") : PipeResponse.Fail(err);
+            }
+            case Commands.ResizeSession:
+            {
+                var name = req.Name?.Trim().ToLowerInvariant();
+                if (!InstanceStore.IsValidName(name)) return PipeResponse.Fail("Invalid user name.");
                 int w = req.Width ?? 0, h = req.Height ?? 0;
                 if (w is < 800 or > 7680 || h is < 600 or > 4320) return PipeResponse.Fail("Invalid resolution.");
-                if (w == (def.SessionWidth ?? 1920) && h == (def.SessionHeight ?? 1080))
-                    return PipeResponse.Fail($"'{name}' already uses {w}x{h}.");
-                var err = _ops.TryStartNative(name!, OperationKinds.Display, (log, ct) => _sessions.SetDisplayAsync(def, w, h, log, ct));
-                return err is null ? PipeResponse.Done($"Changing resolution of '{name}' to {w}x{h}.") : PipeResponse.Fail(err);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                var (ok, msg) = await _sessions.ResizeLiveAsync(name!, w, h, cts.Token);
+                return ok ? PipeResponse.Done(msg) : PipeResponse.Fail(msg);
             }
             case Commands.Clients:
             case Commands.UnpairClient:
@@ -659,8 +683,11 @@ sealed partial class ServiceCore(Settings settings)
             if (InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => IsSession(d)
                 && string.Equals(d.WindowsUser, targetWinUser, StringComparison.OrdinalIgnoreCase)) is { } dup)
                 return PipeResponse.Fail($"Windows user '{targetWinUser}' is already linked to session user '{dup.Name}'.");
+            var adapter = string.IsNullOrWhiteSpace(req.RenderAdapter) ? null : req.RenderAdapter.Trim();
+            if (adapter is { Length: > 160 } || (adapter is not null && adapter.Any(char.IsControl)))
+                return PipeResponse.Fail("Invalid render adapter.");
             int? webPort = _web?.Info() is { Enabled: true } wp ? wp.Port : null;
-            var err = _ops.TryStartNative(name!, OperationKinds.Create, (log, ct) => _sessions.CreateAsync(name!, winUser, winPass, log, ct, webPort));
+            var err = _ops.TryStartNative(name!, OperationKinds.Create, (log, ct) => _sessions.CreateAsync(name!, winUser, winPass, log, ct, webPort, adapter));
             if (err is null && _auto.Contains(name!)) TrySetAutoStart(name!, false);
             if (err is null) try { _auto.SetOnDemand(name!, null); } catch { }
             return err is null ? PipeResponse.Done($"Creating session user '{name}'.") : PipeResponse.Fail(err);
@@ -793,7 +820,8 @@ sealed partial class ServiceCore(Settings settings)
                                   WarpConfigured = File.Exists(WarpConfig.FilePath(settings.StorageRoot)) || Broker.Url(settings.StorageRoot) is not null,
                                   WarpBroker = WarpConfig.UsesBrokerQuick(settings.StorageRoot),
                                   LocalUsers = SessionProbe.ListLocalUsers(),
-                                  SessionCapabilities = _sessions.GetCapabilities() };
+                                  SessionCapabilities = _sessions.GetCapabilities(),
+                                  RenderAdapters = _sessions.ListRenderAdapters() };
         try
         {
             var root = Path.GetPathRoot(Path.GetFullPath(settings.StorageRoot))!;
@@ -994,8 +1022,10 @@ sealed partial class ServiceCore(Settings settings)
         else if (IsSession(d))
         {
             s.WindowsUser = d.WindowsUser;
-            s.SessionWidth = d.SessionWidth ?? 1920;
-            s.SessionHeight = d.SessionHeight ?? 1080;
+            s.SessionWidth = d.SessionWidth;
+            s.SessionHeight = d.SessionHeight;
+            s.SessionScale = d.SessionScale;
+            s.RenderAdapter = d.RenderAdapter;
             var st = await Task.Run(() => SessionProbe.GetState(d.WindowsUser));
             s.State = st.State;
             s.StateDetail = st.Detail;

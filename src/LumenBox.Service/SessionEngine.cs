@@ -6,6 +6,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LumenBox.Core;
@@ -22,8 +23,57 @@ namespace LumenBox.Service;
 sealed class SessionEngine(Settings settings)
 {
     private readonly ConcurrentDictionary<string, RuntimeState> _runtime = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, NamedPipeServerStream> _rdpPipes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, RdpPipeConnection> _rdpPipes = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _extractGate = new(1, 1);
+    private (DateTime At, List<DxgiAdapterInfo> Adapters) _gpuCache;
+    private readonly object _gpuCacheLock = new();
+
+    private sealed record DxgiAdapterInfo(string Description, uint VendorId, uint DeviceId, uint SubSysId);
+
+    private sealed class RdpPipeConnection(NamedPipeServerStream pipe)
+    {
+        public NamedPipeServerStream Pipe { get; } = pipe;
+        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+        public TaskCompletionSource<(bool Ok, string Detail)>? PendingResize;
+        public volatile int CurrentWidth;
+        public volatile int CurrentHeight;
+        public volatile int CurrentScale;
+
+        public void UpdateDisplay(string spec)
+        {
+            // Format: WxH@Scale (or legacy WxH)
+            var at = spec.IndexOf('@');
+            var dimPart = at >= 0 ? spec[..at] : spec;
+            var x = dimPart.IndexOf('x');
+            if (x > 0 && int.TryParse(dimPart[..x], out int w) && int.TryParse(dimPart[(x + 1)..], out int h))
+            {
+                CurrentWidth = w;
+                CurrentHeight = h;
+            }
+            if (at >= 0 && int.TryParse(spec[(at + 1)..], out int sc) && sc is >= 100 and <= 500)
+                CurrentScale = sc;
+        }
+
+        public void CompleteResize(bool ok, string detail)
+        {
+            if (ok) UpdateDisplay(detail);
+            Interlocked.Exchange(ref PendingResize, null)?.TrySetResult((ok, detail));
+        }
+
+        public void DisposeSafe()
+        {
+            CompleteResize(false, "RDP control pipe closed.");
+            try { Pipe.Dispose(); } catch { }
+            try { WriteLock.Dispose(); } catch { }
+        }
+    }
+
+    public static int DefaultScaleForResolution(int width, int height)
+    {
+        if (width >= 3840 || height >= 2160) return 150;
+        if (width >= 2560 || height >= 1440) return 125;
+        return 100;
+    }
 
     public bool HasRuntime(string name) => LoadRuntime(name) is not null || _rdpPipes.ContainsKey(name);
 
@@ -147,8 +197,9 @@ sealed class SessionEngine(Settings settings)
     // ───────────────────────── Creation ─────────────────────────
 
     public async Task<(bool Ok, string Message)> CreateAsync(
-        string name, string? existingWindowsUser, string? existingWindowsPassword, Action<string> log, CancellationToken ct, int? reservedPort = null)
+        string name, string? existingWindowsUser, string? existingWindowsPassword, Action<string> log, CancellationToken ct, int? reservedPort = null, string? renderAdapter = null)
     {
+        var adapter = string.IsNullOrWhiteSpace(renderAdapter) ? null : renderAdapter.Trim();
         var dir = InstanceDir(name);
         if (Directory.Exists(dir)) return (false, $"A user called '{name}' already exists.");
 
@@ -249,6 +300,7 @@ sealed class SessionEngine(Settings settings)
                         ["SunshinePassword"] = Dpapi.Protect(sunPass),
                         ["CreatedUtc"] = DateTime.UtcNow.ToString("o"),
                     };
+                    if (adapter is not null) json["RenderAdapter"] = adapter;
                     WriteAdminOnlyFile(instanceFile, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
                 }
                 finally
@@ -259,7 +311,7 @@ sealed class SessionEngine(Settings settings)
 
             var confPath = Path.Combine(sunDir, "sunshine.conf");
             var appsPath = Path.Combine(sunDir, "apps.json");
-            WriteSunshineConfig(name, port, sunDir, confPath, appsPath);
+            WriteSunshineConfig(name, port, sunDir, confPath, appsPath, adapter);
             WriteDefaultApps(appsPath);
 
             log($"Initializing isolated Sunshine credentials (port {port})...");
@@ -349,7 +401,7 @@ sealed class SessionEngine(Settings settings)
                 var loopback = def.LoopbackIp ?? "127.0.0.10";
                 log($"Starting headless RDP loopback session for '{def.WindowsUser}' on {loopback}...");
                 rdpHandle = await StartRdpLoopbackAsync(def.Name, loopback, def.WindowsUser, password,
-                    def.SessionWidth ?? 1920, def.SessionHeight ?? 1080, log, ct);
+                    def.SessionWidth, def.SessionHeight, def.SessionScale, log, ct);
                 if (rdpHandle is null)
                     return (false, "Could not launch the headless RDP loopback helper.");
 
@@ -427,6 +479,12 @@ sealed class SessionEngine(Settings settings)
             if (def.ManagedWindowsUser)
                 EnsureManagedUserNoShutdownPolicy(def.WindowsUser, log);
 
+            // Apply per-user DirectX preferred GPU when a specific Render Adapter is configured (or clear if Automatic).
+            ApplyUserRenderAdapterPolicy(def.WindowsUser, def.RenderAdapter, log);
+
+            // Clear legacy Windows 8 custom scaling (Win8DpiScaling=1) so native RDP Per-Monitor V2 DPI scaling applies cleanly.
+            EnsureNativeDpiScaling(def.WindowsUser, log);
+
             // Stop any stale Sunshine process from a previous run of this instance.
             if (prev?.SunshinePid is int oldSun) TryKillPid(oldSun, log, "sunshine");
             KillSessionSunshineProcesses(sessionId, log);
@@ -438,12 +496,12 @@ sealed class SessionEngine(Settings settings)
             var appsPath = Path.Combine(sunDir, "apps.json");
             if (!File.Exists(confPath))
             {
-                WriteSunshineConfig(def.Name, port, sunDir, confPath, appsPath);
+                WriteSunshineConfig(def.Name, port, sunDir, confPath, appsPath, def.RenderAdapter);
                 WriteDefaultApps(appsPath);
             }
             else
             {
-                EnsureSunshineConfigDefaults(confPath);
+                EnsureSunshineConfigDefaults(confPath, def.Name, def.RenderAdapter);
             }
 
             // Isolate Steam per Session user so multiple Steam accounts can run and play concurrently.
@@ -567,6 +625,9 @@ sealed class SessionEngine(Settings settings)
             }
             else
             {
+                // Clear legacy Windows custom scaling while the user's hive is still loaded so the next sign-in uses native RDP DPI cleanly.
+                if (!string.IsNullOrWhiteSpace(def.WindowsUser))
+                    EnsureNativeDpiScaling(def.WindowsUser, log);
                 log($"Logging off Windows session {targetSid} ({def.WindowsUser})...");
                 if (!WTSLogoffSession(IntPtr.Zero, targetSid, false))
                 {
@@ -629,12 +690,12 @@ sealed class SessionEngine(Settings settings)
         var appsPath = Path.Combine(sunDir, "apps.json");
         if (!File.Exists(confPath))
         {
-            WriteSunshineConfig(def.Name, port, sunDir, confPath, appsPath);
+            WriteSunshineConfig(def.Name, port, sunDir, confPath, appsPath, def.RenderAdapter);
             WriteDefaultApps(appsPath);
         }
         else
         {
-            EnsureSunshineConfigDefaults(confPath);
+            EnsureSunshineConfigDefaults(confPath, def.Name, def.RenderAdapter);
         }
 
         int sunPid;
@@ -741,24 +802,164 @@ sealed class SessionEngine(Settings settings)
         return (true, $"Deleted '{def.Name}'.");
     }
 
-    public async Task<(bool Ok, string Message)> SetDisplayAsync(InstanceDef def, int width, int height, Action<string> log, CancellationToken ct)
+    /// <summary>
+    /// Resizes a running Session user's RDP desktop and/or native DPI scale live over the active control pipe
+    /// via MS-RDPEDISP (UpdateSessionDisplaySettings), without disconnecting the Windows session.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> ResizeLiveAsync(string name, int width, int height, CancellationToken ct, int? scaleOverride = null)
     {
-        bool wasOn = SessionProbe.GetState(def.WindowsUser).State == VmStates.Running;
-        if (wasOn) await StopAsync(def, false, log, ct);
+        int w = Math.Clamp(width & ~1, 800, 7680);
+        int h = Math.Clamp(height & ~1, 600, 4320);
+
+        if (!_rdpPipes.TryGetValue(name, out var conn) || !conn.Pipe.IsConnected)
+            return (false, $"No active RDP control connection for '{name}'.");
+
+        int? configuredScale = scaleOverride;
+        if (configuredScale is null)
+        {
+            var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
+            configuredScale = def?.SessionScale;
+        }
+        int targetScale = configuredScale is int s && s is >= 100 and <= 500
+            ? s
+            : DefaultScaleForResolution(w, h);
+
+        if (conn.CurrentWidth == w && conn.CurrentHeight == h && conn.CurrentScale == targetScale)
+            return (true, $"Already {w}x{h}@{targetScale}.");
+
+        await conn.WriteLock.WaitAsync(ct);
+        try
+        {
+            if (!conn.Pipe.IsConnected)
+                return (false, $"RDP control pipe for '{name}' is closed.");
+
+            if (conn.CurrentWidth == w && conn.CurrentHeight == h && conn.CurrentScale == targetScale)
+                return (true, $"Already {w}x{h}@{targetScale}.");
+
+            var tcs = new TaskCompletionSource<(bool Ok, string Detail)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prev = Interlocked.Exchange(ref conn.PendingResize, tcs);
+            prev?.TrySetResult((false, "Superseded by newer resize request."));
+
+            var cmd = Encoding.UTF8.GetBytes($"RESIZE {w} {h} {targetScale}\n");
+            await conn.Pipe.WriteAsync(cmd, ct);
+            await conn.Pipe.FlushAsync(ct);
+
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            waitCts.CancelAfter(TimeSpan.FromSeconds(5));
+            try
+            {
+                var (ok, detail) = await tcs.Task.WaitAsync(waitCts.Token);
+                if (ok)
+                {
+                    Log.Info($"[rdp:{name}] Live display updated to {detail}.");
+                    return (true, $"Resized to {detail}.");
+                }
+                Log.Warn($"[rdp:{name}] Live display update to {w}x{h}@{targetScale}% failed: {detail}");
+                return (false, detail);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Interlocked.CompareExchange(ref conn.PendingResize, null, tcs);
+                return (false, "Timed out waiting for RDP display resize.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            return (false, "RDP control pipe closed during resize.");
+        }
+        finally
+        {
+            try { conn.WriteLock.Release(); } catch { }
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> SetDisplayAsync(InstanceDef def, int? width, int? height, int? scale, string? renderAdapter, Action<string> log, CancellationToken ct)
+    {
+        string? adapter = string.IsNullOrWhiteSpace(renderAdapter) ? null : renderAdapter.Trim();
+        int? normScale = scale is int sc && sc is >= 100 and <= 500 ? sc : null;
+        bool resChanged = def.SessionWidth != width || def.SessionHeight != height;
+        bool scaleChanged = def.SessionScale != normScale;
+        bool gpuChanged = !string.Equals(def.RenderAdapter, adapter, StringComparison.OrdinalIgnoreCase);
 
         var file = Path.Combine(InstanceDir(def.Name), "instance.json");
         var node = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-        node["SessionWidth"] = width;
-        node["SessionHeight"] = height;
+        if (width is int w && height is int h)
+        {
+            node["SessionWidth"] = w & ~1;
+            node["SessionHeight"] = h & ~1;
+        }
+        else
+        {
+            node.Remove("SessionWidth");
+            node.Remove("SessionHeight");
+        }
+        if (normScale is int ns) node["SessionScale"] = ns;
+        else node.Remove("SessionScale");
+        if (adapter is not null) node["RenderAdapter"] = adapter;
+        else node.Remove("RenderAdapter");
         WriteAdminOnlyFile(file, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
-        if (wasOn)
+        var sunDir = Path.Combine(InstanceDir(def.Name), "sunshine");
+        var confPath = Path.Combine(sunDir, "sunshine.conf");
+        if (File.Exists(confPath))
+            EnsureSunshineConfigDefaults(confPath, def.Name, adapter);
+
+        bool isOn = SessionProbe.GetState(def.WindowsUser).State == VmStates.Running;
+        var updated = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == def.Name) ?? def;
+
+        if (isOn)
         {
-            var updated = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == def.Name) ?? def;
-            var (ok, msg) = await StartAsync(updated, log, ct);
-            return (ok, ok ? $"Resolution changed to {width}x{height}. {msg}" : $"Resolution changed to {width}x{height}, but restarting failed: {msg}");
+            if (gpuChanged && !string.IsNullOrWhiteSpace(def.WindowsUser))
+                ApplyUserRenderAdapterPolicy(def.WindowsUser, adapter, log);
+
+            bool clearedLegacyDpi = !string.IsNullOrWhiteSpace(def.WindowsUser) && EnsureNativeDpiScaling(def.WindowsUser, log);
+            bool fullRestarted = false;
+            if (resChanged || scaleChanged || clearedLegacyDpi)
+            {
+                int? liveW = width, liveH = height;
+                if ((liveW is null || liveH is null) && _rdpPipes.TryGetValue(def.Name, out var activeConn)
+                    && activeConn.CurrentWidth >= 800 && activeConn.CurrentHeight >= 600)
+                {
+                    liveW = activeConn.CurrentWidth;
+                    liveH = activeConn.CurrentHeight;
+                }
+
+                if (clearedLegacyDpi)
+                {
+                    // Clearing Windows' legacy Win8DpiScaling custom scaling requires signing out once to restore native Per-Monitor V2 DPI.
+                    log("Restarting Windows session once to turn off legacy custom scaling and activate native DPI scaling...");
+                    await StopAsync(def, false, log, ct);
+                    var (sOk, sMsg) = await StartAsync(updated, log, ct);
+                    fullRestarted = true;
+                    if (!sOk) return (false, $"Display settings saved, but restarting failed: {sMsg}");
+                }
+                else if (liveW is int rw && liveH is int rh)
+                {
+                    int effScale = normScale ?? DefaultScaleForResolution(rw, rh);
+                    log($"Applying live display mode {rw}x{rh} @ {effScale}%...");
+                    var (liveOk, liveMsg) = await ResizeLiveAsync(def.Name, rw, rh, ct, effScale);
+                    if (!liveOk)
+                    {
+                        log($"Live display update unavailable ({liveMsg}); restarting session to apply display settings...");
+                        await StopAsync(def, false, log, ct);
+                        var (sOk, sMsg) = await StartAsync(updated, log, ct);
+                        fullRestarted = true;
+                        if (!sOk) return (false, $"Display settings saved, but restarting failed: {sMsg}");
+                    }
+                }
+            }
+
+            if (gpuChanged && !fullRestarted)
+            {
+                log(adapter is null
+                    ? "Switching Sunshine render adapter to Automatic..."
+                    : $"Switching Sunshine render adapter to '{adapter}'...");
+                var (rOk, rMsg) = await RestartSunshineAsync(updated, log, ct);
+                if (!rOk) return (false, $"Display settings saved, but restarting Sunshine failed: {rMsg}");
+            }
         }
-        return (true, $"Resolution changed to {width}x{height}.");
+
+        return (true, "Display settings saved.");
     }
 
     public void SyncSunshineName(string name, string? displayName)
@@ -794,12 +995,12 @@ sealed class SessionEngine(Settings settings)
         if (File.Exists(confPath))
         {
             UpdateSunshinePortInConfig(confPath, newPort);
-            EnsureSunshineConfigDefaults(confPath);
+            EnsureSunshineConfigDefaults(confPath, def.Name, def.RenderAdapter);
         }
         else
         {
             Directory.CreateDirectory(sunDir);
-            WriteSunshineConfig(def.Name, newPort, sunDir, confPath, appsPath);
+            WriteSunshineConfig(def.Name, newPort, sunDir, confPath, appsPath, def.RenderAdapter);
             WriteDefaultApps(appsPath);
         }
         SetFirewallRules(def.Name, newPort, log);
@@ -947,7 +1148,47 @@ sealed class SessionEngine(Settings settings)
         return searched.FirstOrDefault(File.Exists);
     }
 
-    private void WriteSunshineConfig(string name, int port, string sunDir, string confPath, string appsPath)
+    private static string ResolveHelperExePath()
+    {
+        var dir = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+        return Path.Combine(dir, "LumenBox.exe");
+    }
+
+    private static string BuildGlobalPrepCmdValue(string instanceName, string? existingJson = null)
+    {
+        var arr = new JsonArray();
+        var doCmd = $"\"{ResolveHelperExePath()}\" --session-resize {instanceName}";
+        arr.Add(new JsonObject
+        {
+            ["do"] = doCmd,
+            ["undo"] = "",
+            ["elevated"] = true,
+        });
+        if (!string.IsNullOrWhiteSpace(existingJson))
+        {
+            try
+            {
+                if (JsonNode.Parse(existingJson) is JsonArray prev)
+                {
+                    foreach (var item in prev)
+                    {
+                        if (item is not JsonObject obj) continue;
+                        var prevDo = obj["do"]?.GetValue<string>() ?? "";
+                        if (prevDo.Contains("--session-resize", StringComparison.OrdinalIgnoreCase)) continue;
+                        arr.Add(obj.DeepClone());
+                    }
+                }
+            }
+            catch { }
+        }
+        return arr.ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = false,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
+    }
+
+    private void WriteSunshineConfig(string name, int port, string sunDir, string confPath, string appsPath, string? renderAdapter = null)
     {
         var statePath = Path.Combine(sunDir, "sunshine_state.json");
         var pkeyPath = Path.Combine(sunDir, "credentials", "cakey.pem");
@@ -967,10 +1208,21 @@ sealed class SessionEngine(Settings settings)
         sb.AppendLine("min_log_level = info");
         sb.AppendLine("origin_web_ui_allowed = lan");
         sb.AppendLine("upnp = disabled");
-        // Keep per-session Sunshine out of SYSTEM tray and host audio drivers; leave capture/display/audio_sink auto.
+        // Keep per-session Sunshine out of SYSTEM tray and host audio drivers.
         sb.AppendLine("system_tray = disabled");
         sb.AppendLine("notify_pre_releases = disabled");
         sb.AppendLine("install_steam_audio_drivers = disabled");
+        // RDPUDD rejects in-session SetDisplayConfig (error 1610); disable Sunshine's dd_* switching and
+        // resize the RDP display natively via MS-RDPEDISP in global_prep_cmd before capture starts.
+        sb.AppendLine("dd_configuration_option = disabled");
+        sb.AppendLine($"global_prep_cmd = {BuildGlobalPrepCmdValue(name)}");
+        if (!string.IsNullOrWhiteSpace(renderAdapter))
+            sb.AppendLine($"adapter_name = {renderAdapter.Trim()}");
+        // Low-latency NVENC defaults so 1440p/4K streams sustain 240 FPS without exceeding the 4.16 ms frame budget.
+        sb.AppendLine("nvenc_preset = 1");
+        sb.AppendLine("nvenc_twopass = quarter_res");
+        sb.AppendLine("nvenc_spatial_aq = disabled");
+        sb.AppendLine("nvenc_latency_over_power = enabled");
         File.WriteAllText(confPath, sb.ToString(), new UTF8Encoding(false));
     }
 
@@ -1009,23 +1261,115 @@ sealed class SessionEngine(Settings settings)
         WriteAdminOnlyFile(confPath, string.Join(Environment.NewLine, lines) + Environment.NewLine);
     }
 
-    private static void EnsureSunshineConfigDefaults(string confPath)
+    private static void EnsureSunshineConfigDefaults(string confPath, string instanceName, string? renderAdapter)
     {
         try
         {
-            var text = File.ReadAllText(confPath);
-            var missing = new List<string>();
-            if (!text.Contains("system_tray", StringComparison.OrdinalIgnoreCase))
-                missing.Add("system_tray = disabled");
-            if (!text.Contains("notify_pre_releases", StringComparison.OrdinalIgnoreCase))
-                missing.Add("notify_pre_releases = disabled");
-            if (!text.Contains("install_steam_audio_drivers", StringComparison.OrdinalIgnoreCase))
-                missing.Add("install_steam_audio_drivers = disabled");
-            if (missing.Count > 0)
+            var lines = File.ReadAllLines(confPath).ToList();
+            bool changed = false;
+
+            int FindKeyIndex(string key)
             {
-                var prefix = text.EndsWith('\n') ? "" : Environment.NewLine;
-                File.AppendAllText(confPath, prefix + string.Join(Environment.NewLine, missing) + Environment.NewLine, new UTF8Encoding(false));
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var t = lines[i].TrimStart();
+                    if (t.StartsWith(key, StringComparison.OrdinalIgnoreCase)
+                        && t.Length > key.Length
+                        && (t[key.Length] == ' ' || t[key.Length] == '='))
+                        return i;
+                }
+                return -1;
             }
+
+            void SetOrAdd(string key, string value)
+            {
+                string desired = $"{key} = {value}";
+                int idx = FindKeyIndex(key);
+                if (idx >= 0)
+                {
+                    if (!string.Equals(lines[idx].Trim(), desired, StringComparison.Ordinal))
+                    {
+                        lines[idx] = desired;
+                        changed = true;
+                    }
+                }
+                else
+                {
+                    lines.Add(desired);
+                    changed = true;
+                }
+            }
+
+            void AddIfMissing(string key, string value)
+            {
+                if (FindKeyIndex(key) < 0)
+                {
+                    lines.Add($"{key} = {value}");
+                    changed = true;
+                }
+            }
+
+            void RemoveKey(string key)
+            {
+                int removed = lines.RemoveAll(l =>
+                {
+                    var t = l.TrimStart();
+                    return t.StartsWith(key, StringComparison.OrdinalIgnoreCase)
+                        && t.Length > key.Length
+                        && (t[key.Length] == ' ' || t[key.Length] == '=');
+                });
+                if (removed > 0) changed = true;
+            }
+
+            AddIfMissing("system_tray", "disabled");
+            AddIfMissing("notify_pre_releases", "disabled");
+            AddIfMissing("install_steam_audio_drivers", "disabled");
+            // RDPUDD rejects SetDisplayConfig; always keep dd_configuration_option disabled and use MS-RDPEDISP prep_cmd.
+            SetOrAdd("dd_configuration_option", "disabled");
+
+            string? existingPrep = null;
+            int prepIdx = FindKeyIndex("global_prep_cmd");
+            if (prepIdx >= 0)
+            {
+                int eq = lines[prepIdx].IndexOf('=');
+                if (eq >= 0) existingPrep = lines[prepIdx][(eq + 1)..].Trim();
+            }
+            SetOrAdd("global_prep_cmd", BuildGlobalPrepCmdValue(instanceName, existingPrep));
+
+            if (!string.IsNullOrWhiteSpace(renderAdapter))
+                SetOrAdd("adapter_name", renderAdapter.Trim());
+            else
+                RemoveKey("adapter_name");
+
+            // Migrate away from earlier heavy NVENC settings (P4 + full_res + spatial_aq capped 1440p at ~175 FPS)
+            // back to Sunshine's low-latency defaults that sustain locked 240 FPS.
+            void ReplaceIfValue(string key, string oldValue, string newValue)
+            {
+                int idx = FindKeyIndex(key);
+                if (idx >= 0)
+                {
+                    int eq = lines[idx].IndexOf('=');
+                    var cur = eq >= 0 ? lines[idx][(eq + 1)..].Trim() : "";
+                    if (cur.Equals(oldValue, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines[idx] = $"{key} = {newValue}";
+                        changed = true;
+                    }
+                }
+                else
+                {
+                    lines.Add($"{key} = {newValue}");
+                    changed = true;
+                }
+            }
+
+            ReplaceIfValue("nvenc_preset", "4", "1");
+            ReplaceIfValue("nvenc_twopass", "full_res", "quarter_res");
+            ReplaceIfValue("nvenc_spatial_aq", "enabled", "disabled");
+            AddIfMissing("nvenc_latency_over_power", "enabled");
+
+            if (changed)
+                File.WriteAllText(confPath, string.Join(Environment.NewLine, lines) + Environment.NewLine, new UTF8Encoding(false));
         }
         catch { }
     }
@@ -1101,7 +1445,8 @@ sealed class SessionEngine(Settings settings)
             }
             using (var ws = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations", writable: true))
             {
-                ws?.SetValue("DWMFRAMEINTERVAL", 15, RegistryValueKind.DWord);
+                // 4 ms frame interval unlocks up to 240+ Hz on the WDDM RDP display (15 ms capped it at 66 Hz).
+                ws?.SetValue("DWMFRAMEINTERVAL", 4, RegistryValueKind.DWord);
             }
         }
         catch (Exception ex) { log("Warning: could not update RDP registry settings: " + ex.Message); }
@@ -1191,7 +1536,7 @@ sealed class SessionEngine(Settings settings)
     }
 
     private async Task<RdpLaunchHandle?> StartRdpLoopbackAsync(
-        string name, string loopbackIp, string windowsUser, string password, int width, int height, Action<string> log, CancellationToken ct)
+        string name, string loopbackIp, string windowsUser, string password, int? width, int? height, int? scale, Action<string> log, CancellationToken ct)
     {
         var selfDir = Path.GetDirectoryName(Environment.ProcessPath);
         if (string.IsNullOrEmpty(selfDir)) return null;
@@ -1206,10 +1551,8 @@ sealed class SessionEngine(Settings settings)
         }
 
         // Close any previous control pipe for this instance.
-        if (_rdpPipes.TryRemove(name, out var prevPipe))
-        {
-            try { prevPipe.Dispose(); } catch { }
-        }
+        if (_rdpPipes.TryRemove(name, out var prevConn))
+            prevConn.DisposeSafe();
 
         // Acquire a real user token (mstscax.dll crashes with SEHException under NT AUTHORITY\SYSTEM):
         // 1) Active console session token
@@ -1263,7 +1606,9 @@ sealed class SessionEngine(Settings settings)
             try
             {
                 await pipe.WaitForConnectionAsync(connCts.Token);
-                payload = Encoding.UTF8.GetBytes($"{loopbackIp}\n{windowsUser}\n{password}\n{width}x{height}\n");
+                var sizeSpec = width is int w && height is int h ? $"{w}x{h}" : "auto";
+                var scaleSpec = scale is int sc && sc is >= 100 and <= 500 ? sc.ToString() : "auto";
+                payload = Encoding.UTF8.GetBytes($"{loopbackIp}\n{windowsUser}\n{password}\n{sizeSpec} {scaleSpec}\n");
                 await pipe.WriteAsync(payload, connCts.Token);
                 await pipe.FlushAsync(connCts.Token);
             }
@@ -1280,7 +1625,8 @@ sealed class SessionEngine(Settings settings)
                 if (payload is not null) Array.Clear(payload);
             }
 
-            _rdpPipes[name] = pipe;
+            var conn = new RdpPipeConnection(pipe);
+            _rdpPipes[name] = conn;
 
             string? lastError = null;
             bool loginComplete = false;
@@ -1295,6 +1641,12 @@ sealed class SessionEngine(Settings settings)
                     {
                         if (line.StartsWith("STATE:LOGIN_COMPLETE", StringComparison.Ordinal))
                             Volatile.Write(ref loginComplete, true);
+                        else if (line.StartsWith("DISPLAY:", StringComparison.Ordinal))
+                            conn.UpdateDisplay(line["DISPLAY:".Length..]);
+                        else if (line.StartsWith("RESIZE_OK:", StringComparison.Ordinal))
+                            conn.CompleteResize(true, line["RESIZE_OK:".Length..]);
+                        else if (line.StartsWith("RESIZE_FAIL:", StringComparison.Ordinal))
+                            conn.CompleteResize(false, line["RESIZE_FAIL:".Length..]);
                         else if (line.StartsWith("DISCONNECTED:", StringComparison.Ordinal)
                               || line.StartsWith("FATAL:", StringComparison.Ordinal)
                               || line.StartsWith("ERROR:", StringComparison.Ordinal)
@@ -1312,10 +1664,10 @@ sealed class SessionEngine(Settings settings)
                 catch { }
                 finally
                 {
-                    if (_rdpPipes.TryRemove(new KeyValuePair<string, NamedPipeServerStream>(name, pipe)))
-                    {
-                        try { pipe.Dispose(); } catch { }
-                    }
+                    if (_rdpPipes.TryRemove(new KeyValuePair<string, RdpPipeConnection>(name, conn)))
+                        conn.DisposeSafe();
+                    else
+                        conn.CompleteResize(false, "RDP control pipe closed.");
                 }
             });
 
@@ -1450,10 +1802,8 @@ sealed class SessionEngine(Settings settings)
     private async Task CleanupRdpHelperAsync(string name, int? rdpPid, long? expectedStartTicksUtc, Action<string> log, int gracefulMs = 1000)
     {
         // Close the control pipe first so RdpLoopbackHost detects EOF, calls Disconnect(), and exits cleanly.
-        if (_rdpPipes.TryRemove(name, out var oldPipe))
-        {
-            try { oldPipe.Dispose(); } catch { }
-        }
+        if (_rdpPipes.TryRemove(name, out var oldConn))
+            oldConn.DisposeSafe();
 
         if (rdpPid is not int pid || pid <= 4 || pid == Environment.ProcessId) return;
 
@@ -1691,6 +2041,137 @@ sealed class SessionEngine(Settings settings)
         }
         var text = (await o + "\n" + await e).Trim();
         return (p.ExitCode == 0, text);
+    }
+
+    // ───────────────────────── DXGI Render Adapters ─────────────────────────
+
+    /// <summary>Returns distinct hardware DXGI GPU adapter names on this PC (cached 60 s).</summary>
+    public List<string> ListRenderAdapters()
+        => GetDxgiAdapters().Select(a => a.Description).ToList();
+
+    private List<DxgiAdapterInfo> GetDxgiAdapters()
+    {
+        lock (_gpuCacheLock)
+        {
+            if (_gpuCache.Adapters is not null && DateTime.UtcNow - _gpuCache.At < TimeSpan.FromSeconds(60))
+                return _gpuCache.Adapters;
+        }
+
+        var found = new List<DxgiAdapterInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            Guid iid = typeof(IDXGIFactory1).GUID;
+            if (CreateDXGIFactory1(ref iid, out var factory) >= 0 && factory is not null)
+            {
+                try
+                {
+                    for (uint i = 0; ; i++)
+                    {
+                        if (factory.EnumAdapters1(i, out var adapter) < 0 || adapter is null) break;
+                        try
+                        {
+                            if (adapter.GetDesc1(out var desc) >= 0)
+                            {
+                                const uint DXGI_ADAPTER_FLAG_SOFTWARE = 2;
+                                if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0) continue;
+                                var name = (desc.Description ?? "").Trim();
+                                if (name.Length > 0 && seen.Add(name))
+                                    found.Add(new DxgiAdapterInfo(name, desc.VendorId, desc.DeviceId, desc.SubSysId));
+                            }
+                        }
+                        finally { try { Marshal.ReleaseComObject(adapter); } catch { } }
+                    }
+                }
+                finally { try { Marshal.ReleaseComObject(factory); } catch { } }
+            }
+        }
+        catch { }
+
+        lock (_gpuCacheLock) _gpuCache = (DateTime.UtcNow, found);
+        return found;
+    }
+
+    /// <summary>
+    /// Updates Windows 11 per-user DirectX global HighPerfAdapter preference (HKU\&lt;SID&gt;\Software\Microsoft\DirectX\UserGpuPreferences)
+    /// so games and D3D apps inside the user's session also prefer the chosen Render Adapter.
+    /// </summary>
+    private void ApplyUserRenderAdapterPolicy(string username, string? renderAdapter, Action<string> log)
+    {
+        try
+        {
+            var sid = TryResolveLocalUserSid(username);
+            if (string.IsNullOrEmpty(sid)) return;
+            using var userHive = Registry.Users.OpenSubKey(sid, writable: true);
+            if (userHive is null) return;
+            using var prefs = userHive.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences");
+            if (prefs is null) return;
+
+            var existing = (prefs.GetValue("DirectXUserGlobalSettings") as string) ?? "";
+            var parts = existing.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => !p.StartsWith("HighPerfAdapter=", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(renderAdapter))
+            {
+                var info = GetDxgiAdapters().FirstOrDefault(a => a.Description.Equals(renderAdapter.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (info is not null && info.VendorId != 0 && info.DeviceId != 0)
+                {
+                    var hwid = info.SubSysId != 0
+                        ? $"{info.VendorId:X4}&{info.DeviceId:X4}&{info.SubSysId:X8}"
+                        : $"{info.VendorId:X4}&{info.DeviceId:X4}";
+                    parts.Add($"HighPerfAdapter={hwid}");
+                    var updated = string.Join(";", parts) + ";";
+                    if (!string.Equals(existing, updated, StringComparison.Ordinal))
+                    {
+                        prefs.SetValue("DirectXUserGlobalSettings", updated, RegistryValueKind.String);
+                        log($"Set DirectX render adapter preference for '{username}' to '{info.Description}' ({hwid}).");
+                    }
+                }
+            }
+            else if (existing.Contains("HighPerfAdapter=", StringComparison.OrdinalIgnoreCase))
+            {
+                if (parts.Count == 0)
+                    prefs.DeleteValue("DirectXUserGlobalSettings", throwOnMissingValue: false);
+                else
+                    prefs.SetValue("DirectXUserGlobalSettings", string.Join(";", parts) + ";", RegistryValueKind.String);
+                log($"Cleared DirectX render adapter override for '{username}' (Automatic).");
+            }
+        }
+        catch (Exception ex)
+        {
+            log($"Note: could not update DirectX render adapter preference for '{username}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Clears Windows' legacy Custom Scaling (Win8DpiScaling = 1 + LogPixels) in HKU\&lt;SID&gt;\Control Panel\Desktop
+    /// when set, because legacy custom scaling uses blurry GDI scaling and overrides native Per-Monitor V2 RDP DPI scaling.
+    /// Returns true if legacy custom scaling was active and cleared.
+    /// </summary>
+    private static bool EnsureNativeDpiScaling(string username, Action<string> log)
+    {
+        try
+        {
+            var sid = TryResolveLocalUserSid(username);
+            if (string.IsNullOrEmpty(sid)) return false;
+            using var userHive = Registry.Users.OpenSubKey(sid, writable: true);
+            if (userHive is null) return false;
+            using var desk = userHive.OpenSubKey(@"Control Panel\Desktop", writable: true);
+            if (desk is null) return false;
+            if (desk.GetValue("Win8DpiScaling") is int v && v == 1)
+            {
+                desk.SetValue("Win8DpiScaling", 0, RegistryValueKind.DWord);
+                desk.DeleteValue("LogPixels", throwOnMissingValue: false);
+                log($"Cleared legacy Windows custom scaling (Win8DpiScaling) for '{username}' so native RDP DPI scaling applies cleanly.");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            log($"Note: could not check custom DPI scaling for '{username}': {ex.Message}");
+        }
+        return false;
     }
 
     // ───────────────────────── Win32: Local Users & Session Spawn ─────────────────────────
@@ -2061,4 +2542,52 @@ sealed class SessionEngine(Settings settings)
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr h);
+
+    [DllImport("dxgi.dll")]
+    private static extern int CreateDXGIFactory1(ref Guid riid, out IDXGIFactory1? ppFactory);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DXGI_ADAPTER_DESC1
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+        public uint VendorId;
+        public uint DeviceId;
+        public uint SubSysId;
+        public uint Revision;
+        public UIntPtr DedicatedVideoMemory;
+        public UIntPtr DedicatedSystemMemory;
+        public UIntPtr SharedSystemMemory;
+        public uint AdapterLuidLow;
+        public int AdapterLuidHigh;
+        public uint Flags;
+    }
+
+    [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDXGIFactory1
+    {
+        [PreserveSig] int SetPrivateData(ref Guid name, uint dataSize, IntPtr pData);
+        [PreserveSig] int SetPrivateDataInterface(ref Guid name, IntPtr pUnknown);
+        [PreserveSig] int GetPrivateData(ref Guid name, ref uint pDataSize, IntPtr pData);
+        [PreserveSig] int GetParent(ref Guid riid, out IntPtr ppParent);
+        [PreserveSig] int EnumAdapters(uint adapter, out IntPtr ppAdapter);
+        [PreserveSig] int MakeWindowAssociation(IntPtr windowHandle, uint flags);
+        [PreserveSig] int GetWindowAssociation(out IntPtr pWindowHandle);
+        [PreserveSig] int CreateSwapChain(IntPtr pDevice, IntPtr pDesc, out IntPtr ppSwapChain);
+        [PreserveSig] int CreateSoftwareAdapter(IntPtr module, out IntPtr ppAdapter);
+        [PreserveSig] int EnumAdapters1(uint adapter, out IDXGIAdapter1? ppAdapter);
+        [PreserveSig] int IsCurrent();
+    }
+
+    [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDXGIAdapter1
+    {
+        [PreserveSig] int SetPrivateData(ref Guid name, uint dataSize, IntPtr pData);
+        [PreserveSig] int SetPrivateDataInterface(ref Guid name, IntPtr pUnknown);
+        [PreserveSig] int GetPrivateData(ref Guid name, ref uint pDataSize, IntPtr pData);
+        [PreserveSig] int GetParent(ref Guid riid, out IntPtr ppParent);
+        [PreserveSig] int EnumOutputs(uint output, out IntPtr ppOutput);
+        [PreserveSig] int GetDesc(IntPtr pDesc);
+        [PreserveSig] int CheckInterfaceSupport(ref Guid interfaceName, out long pUMDVersion);
+        [PreserveSig] int GetDesc1(out DXGI_ADAPTER_DESC1 pDesc);
+    }
 }

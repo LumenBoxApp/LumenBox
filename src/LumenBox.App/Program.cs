@@ -19,6 +19,10 @@ public static class Program
         if (args.Length >= 2 && args[0].Equals("--steam-proxy", StringComparison.OrdinalIgnoreCase))
             return SteamProxy.Run(args);
 
+        // Sunshine global_prep_cmd helper: dynamically resizes the Session RDP display to match Moonlight.
+        if (Array.Exists(args, a => a.Equals("--session-resize", StringComparison.OrdinalIgnoreCase)))
+            return SessionResizeHelper.Run(args);
+
         var app = new App();
         app.InitializeComponent();
         return app.Run();

@@ -29,7 +29,7 @@ public partial class MainWindow
             var sunLog = _lastList?.StorageRoot is { Length: > 0 } root
                 ? System.IO.Path.Combine(root, "logs", card.Name, "sunshine.log")
                 : null;
-            menu.Items.Add(Item(L.T("Display resolution…"), "\uE7F4", () => ShowTool(new SessionDisplayWindow(card)), card.CanChange));
+            menu.Items.Add(Item(L.T("Display settings…"), "\uE7F4", () => ShowTool(new SessionDisplayWindow(card, _lastList?.RenderAdapters)), card.CanChange));
             menu.Items.Add(Item(L.T("Paired devices…"), "\uE703", () => new ClientsWindow(card) { Owner = this }.Show(),
                 card.IsRunning && s.Sunshine == SunshineStates.Listening));
             menu.Items.Add(Item(L.T("View Sunshine log…"), "\uE7BA",
@@ -183,7 +183,7 @@ public partial class MainWindow
     private async Task NewEmptyAsync()
     {
         var w = new CreateWindow(Names().ToList(), _lastList?.StorageFreeGB, _lastList?.StorageDrive, _lastList?.Drives,
-            _lastList?.BaseImageReady == true, _lastList?.LocalUsers, _lastList?.SessionCapabilities) { Owner = this };
+            _lastList?.BaseImageReady == true, _lastList?.LocalUsers, _lastList?.SessionCapabilities, _lastList?.RenderAdapters) { Owner = this };
         if (w.ShowDialog() == true) await RefreshAsync();
     }
 

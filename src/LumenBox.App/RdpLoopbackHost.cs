@@ -32,6 +32,9 @@ static class RdpLoopbackHost
         if (string.IsNullOrWhiteSpace(instanceName) || string.IsNullOrWhiteSpace(pipeName))
             return 2;
 
+        // Ensure Win32 display queries and mstscax.dll see real physical pixels rather than DPI-virtualized coordinates.
+        TryEnablePerMonitorDpiV2();
+
         NamedPipeClientStream? pipe = null;
         StreamReader? reader = null;
         StreamWriter? writer = null;
@@ -77,24 +80,42 @@ static class RdpLoopbackHost
             }
 
             int width = 1920, height = 1080;
-            if (!string.IsNullOrEmpty(sizeLine))
+            int? explicitScale = null;
+            var sizeTokens = (sizeLine ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var dimToken = sizeTokens.Length > 0 ? sizeTokens[0] : "auto";
+            if (sizeTokens.Length > 1 && int.TryParse(sizeTokens[1], out int parsedScale) && parsedScale is >= 100 and <= 500)
+                explicitScale = parsedScale;
+
+            if (string.IsNullOrEmpty(dimToken) || dimToken.Equals("auto", StringComparison.OrdinalIgnoreCase))
             {
-                var parts = sizeLine.Split('x', 'X');
+                if (TryGetPrimaryDisplaySize(out int dw, out int dh))
+                {
+                    width = Math.Clamp(dw & ~1, 1280, 3840);
+                    height = Math.Clamp(dh & ~1, 720, 2160);
+                }
+            }
+            else
+            {
+                var parts = dimToken.Split('x', 'X');
                 if (parts.Length == 2 && int.TryParse(parts[0], out int w) && int.TryParse(parts[1], out int h)
                     && w is >= 800 and <= 7680 && h is >= 600 and <= 4320)
                 {
-                    width = w; height = h;
+                    width = w & ~1;
+                    height = h & ~1;
                 }
             }
 
+            int scale = explicitScale ?? DefaultScaleForResolution(width, height);
+
             int currentSessionId = Process.GetCurrentProcess().SessionId;
-            SendLog($"Helper running in session {currentSessionId} as '{Environment.UserName}' ({width}x{height}).");
+            SendLog($"Helper running in session {currentSessionId} as '{Environment.UserName}' ({width}x{height} @ {scale}%).");
+            SendLog($"DISPLAY:{width}x{height}@{scale}");
             if (IsPipeClosed()) return 0;
 
             int exitCode = 0;
             var sta = new Thread(() =>
             {
-                try { exitCode = RunSta(server, user, password, width, height, reader, IsPipeClosed, SendLog); }
+                try { exitCode = RunSta(server, user, password, width, height, scale, reader, IsPipeClosed, SendLog); }
                 catch (Exception ex)
                 {
                     SendLog($"ERROR: Unhandled RDP host exception: {ex.GetType().Name}: {ex.Message}");
@@ -119,7 +140,7 @@ static class RdpLoopbackHost
         }
     }
 
-    private static int RunSta(string server, string user, string password, int width, int height, StreamReader pipeReader, Func<bool> isPipeClosed, Action<string> log)
+    private static int RunSta(string server, string user, string password, int width, int height, int scale, StreamReader pipeReader, Func<bool> isPipeClosed, Action<string> log)
     {
         if (isPipeClosed()) return 0;
         int oleHr = OleInitialize(IntPtr.Zero);
@@ -128,11 +149,11 @@ static class RdpLoopbackHost
             log($"ERROR: OleInitialize failed (0x{oleHr:X8}).");
             return 1;
         }
-        try { return RunStaCore(server, user, password, width, height, pipeReader, isPipeClosed, log); }
+        try { return RunStaCore(server, user, password, width, height, scale, pipeReader, isPipeClosed, log); }
         finally { OleUninitialize(); }
     }
 
-    private static int RunStaCore(string server, string user, string password, int width, int height, StreamReader pipeReader, Func<bool> isPipeClosed, Action<string> log)
+    private static int RunStaCore(string server, string user, string password, int width, int height, int scale, StreamReader pipeReader, Func<bool> isPipeClosed, Action<string> log)
     {
         if (isPipeClosed()) return 0;
         if (!AtlAxWinInit())
@@ -195,6 +216,8 @@ static class RdpLoopbackHost
         var shutdownRequested = 0;
         var quitPosted = 0;
         var disconnectExitCode = 0;
+        var resizeLock = new object();
+        (int Width, int Height, int Scale)? pendingResize = null;
         uint staThreadId = GetCurrentThreadId();
 
         void RequestQuit(int code)
@@ -236,6 +259,10 @@ static class RdpLoopbackHost
                 SetProp(adv, ta, "DisplayConnectionBar", false, log);
                 SetProp(adv, ta, "GrabFocusOnConnect", false, log);
                 SetProp(adv, ta, "SmartSizing", false, log);
+                // Enable enhanced graphics (0x10), ClearType font smoothing (0x80), and desktop composition (0x100)
+                // for razor-sharp text, and disable RDP wire compression on loopback.
+                SetProp(adv, ta, "PerformanceFlags", 0x00000190, log);
+                SetProp(adv, ta, "Compress", 0, log);
                 SetProp(adv, ta, "RedirectDrives", false, log);
                 SetProp(adv, ta, "RedirectPrinters", false, log);
                 SetProp(adv, ta, "RedirectPorts", false, log);
@@ -274,6 +301,12 @@ static class RdpLoopbackHost
                     object disableHw = false;
                     int hr = extSettings.put_Property("EnableHardwareMode", ref disableHw);
                     if (hr < 0) log($"Note: EnableHardwareMode=false returned 0x{hr:X8}.");
+                    object deskScale = (uint)Math.Clamp(scale, 100, 500);
+                    int hrDesk = extSettings.put_Property("DesktopScaleFactor", ref deskScale);
+                    if (hrDesk < 0) log($"Note: DesktopScaleFactor={scale} returned 0x{hrDesk:X8}.");
+                    object devScale = (uint)100;
+                    int hrDev = extSettings.put_Property("DeviceScaleFactor", ref devScale);
+                    if (hrDev < 0) log($"Note: DeviceScaleFactor=100 returned 0x{hrDev:X8}.");
                 }
                 catch (Exception ex)
                 {
@@ -301,13 +334,35 @@ static class RdpLoopbackHost
                 }
             }
 
-            // Watch the control pipe: when the service closes it (Stop/Kill/Delete), quit cleanly.
+            // Watch the control pipe: handle live RESIZE commands and quit cleanly when the service closes the pipe.
             var watchToken = pipeWatchCts.Token;
             pipeWatchTask = Task.Run(async () =>
             {
                 try
                 {
-                    while (!watchToken.IsCancellationRequested && await pipeReader.ReadLineAsync(watchToken).ConfigureAwait(false) is not null) { }
+                    while (!watchToken.IsCancellationRequested)
+                    {
+                        var cmdLine = await pipeReader.ReadLineAsync(watchToken).ConfigureAwait(false);
+                        if (cmdLine is null) break;
+                        if (cmdLine.StartsWith("RESIZE ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var parts = cmdLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                            if (parts.Length >= 3
+                                && int.TryParse(parts[1], out int rw)
+                                && int.TryParse(parts[2], out int rh))
+                            {
+                                int rscale = parts.Length >= 4 && int.TryParse(parts[3], out int sc)
+                                    ? Math.Clamp(sc, 100, 500)
+                                    : 100;
+                                lock (resizeLock) pendingResize = (rw, rh, rscale);
+                                PostThreadMessageW(staThreadId, WM_APP_RESIZE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                            else
+                            {
+                                log("RESIZE_FAIL:Invalid resize parameters.");
+                            }
+                        }
+                    }
                 }
                 catch (OperationCanceledException) when (watchToken.IsCancellationRequested)
                 {
@@ -353,6 +408,18 @@ static class RdpLoopbackHost
                     {
                         Interlocked.Exchange(ref shutdownRequested, 1);
                         break;
+                    }
+                    if (msg.message == WM_APP_RESIZE)
+                    {
+                        (int Width, int Height, int Scale)? req;
+                        lock (resizeLock)
+                        {
+                            req = pendingResize;
+                            pendingResize = null;
+                        }
+                        if (req is { } r)
+                            ApplyDynamicResize(rdp, t, r.Width, r.Height, r.Scale, () => Volatile.Read(ref shutdownRequested) != 0, log);
+                        continue;
                     }
                     TranslateMessage(ref msg);
                     DispatchMessageW(ref msg);
@@ -439,6 +506,129 @@ static class RdpLoopbackHost
         }
 
         log("WARN: Neither IMsRdpClientNonScriptable5 nor IMsRdpClientNonScriptable3 was available.");
+    }
+
+    private static void ApplyDynamicResize(object rdp, Type rdpType, int width, int height, int scale, Func<bool> isShuttingDown, Action<string> log)
+    {
+        uint uw = (uint)Math.Clamp(width & ~1, 800, 7680);
+        uint uh = (uint)Math.Clamp(height & ~1, 600, 4320);
+        uint uScale = (uint)Math.Clamp(scale, 100, 500);
+        // MS-RDPEDISP expects physical monitor size in millimeters (10..10000) or 0.
+        uint physWmm = (uint)Math.Clamp((int)Math.Round(uw * 25.4 / 96.0), 10, 10000);
+        uint physHmm = (uint)Math.Clamp((int)Math.Round(uh * 25.4 / 96.0), 10, 10000);
+
+        Exception? lastErr = null;
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            if (isShuttingDown())
+            {
+                log("RESIZE_FAIL:Shutting down.");
+                return;
+            }
+            try
+            {
+                rdpType.InvokeMember("UpdateSessionDisplaySettings", BindingFlags.InvokeMethod, null, rdp,
+                    [uw, uh, physWmm, physHmm, 0u, uScale, 100u]);
+                log($"RESIZE_OK:{uw}x{uh}@{uScale}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                var inner = ex is TargetInvocationException tie && tie.InnerException is not null ? tie.InnerException : ex;
+                lastErr = inner;
+                int hr = inner is COMException com ? com.ErrorCode : inner.HResult;
+
+                // Retry immediately with 0x0 physical mm if mstscax rejects physical dimensions with E_INVALIDARG.
+                if (hr == unchecked((int)0x80070057) && (physWmm != 0 || physHmm != 0))
+                {
+                    physWmm = 0;
+                    physHmm = 0;
+                    continue;
+                }
+
+                // E_UNEXPECTED (0x8000FFFF) can happen transiently while the RDPEDISP channel finishes negotiating.
+                if (hr == unchecked((int)0x8000FFFF) && attempt < 3)
+                {
+                    PumpMessagesBriefly(200, isShuttingDown);
+                    continue;
+                }
+                break;
+            }
+        }
+
+        // Fallback for older ActiveX controls or if MS-RDPEDISP is unavailable: IMsRdpClient8::Reconnect(width, height).
+        try
+        {
+            if (rdp is IMsRdpExtendedSettings ext)
+            {
+                try
+                {
+                    object ds = uScale;
+                    ext.put_Property("DesktopScaleFactor", ref ds);
+                }
+                catch { }
+            }
+            log($"UpdateSessionDisplaySettings failed ({lastErr?.Message}); trying Reconnect({uw}x{uh} @ {uScale}%)...");
+            rdpType.InvokeMember("Reconnect", BindingFlags.InvokeMethod, null, rdp, [uw, uh]);
+            log($"RESIZE_OK:{uw}x{uh}@{uScale}");
+        }
+        catch (Exception ex)
+        {
+            var inner = ex is TargetInvocationException tie && tie.InnerException is not null ? tie.InnerException : ex;
+            log($"RESIZE_FAIL:{inner.Message}");
+        }
+    }
+
+    private static void PumpMessagesBriefly(int milliseconds, Func<bool> isShuttingDown)
+    {
+        var deadline = Environment.TickCount64 + milliseconds;
+        while (Environment.TickCount64 < deadline && !isShuttingDown())
+        {
+            while (PeekMessageW(out var m, IntPtr.Zero, 0, 0, PM_REMOVE))
+            {
+                if (m.message == WM_QUIT)
+                {
+                    PostThreadMessageW(GetCurrentThreadId(), WM_QUIT, m.wParam, m.lParam);
+                    return;
+                }
+                TranslateMessage(ref m);
+                DispatchMessageW(ref m);
+            }
+            Thread.Sleep(15);
+        }
+    }
+
+    private static int DefaultScaleForResolution(int width, int height)
+    {
+        if (width >= 3840 || height >= 2160) return 150;
+        if (width >= 2560 || height >= 1440) return 125;
+        return 100;
+    }
+
+    private static void TryEnablePerMonitorDpiV2()
+    {
+        try { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+        catch { }
+    }
+
+    private static bool TryGetPrimaryDisplaySize(out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        try
+        {
+            var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
+            if (EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, ref dm)
+                && dm.dmPelsWidth is >= 800 and <= 7680
+                && dm.dmPelsHeight is >= 600 and <= 4320)
+            {
+                width = (int)dm.dmPelsWidth;
+                height = (int)dm.dmPelsHeight;
+                return true;
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static void SetProp(object target, Type t, string name, object value, Action<string> log, bool isSecret = false)
@@ -1124,6 +1314,45 @@ static class RdpLoopbackHost
     private const uint WM_CLOSE = 0x0010;
     private const uint WM_QUIT = 0x0012;
     private const uint WM_ENDSESSION = 0x0016;
+    private const uint WM_APP_RESIZE = 0x8001;
+    private const uint PM_REMOVE = 0x0001;
+    private const int ENUM_CURRENT_SETTINGS = -1;
+    private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new(-4);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODEW
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public uint dmDisplayOrientation;
+        public uint dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+        public uint dmICMMethod;
+        public uint dmICMIntent;
+        public uint dmMediaType;
+        public uint dmDitherType;
+        public uint dmReserved1;
+        public uint dmReserved2;
+        public uint dmPanningWidth;
+        public uint dmPanningHeight;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MSG
@@ -1175,6 +1404,15 @@ static class RdpLoopbackHost
 
     [DllImport("user32.dll")]
     private static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsW(string? lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
 
     [DllImport("user32.dll")]
     private static extern bool TranslateMessage(ref MSG lpMsg);
