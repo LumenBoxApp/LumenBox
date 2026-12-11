@@ -50,6 +50,7 @@ public partial class ResizeWindow : Window
     {
         if (_busy) return;
         Picker.CommitPending();
+        StatusBorder.Visibility = Visibility.Collapsed;
         _busy = true;
         OkButton.IsEnabled = CloseButton.IsEnabled = Picker.IsEnabled = false;
         Cursor = Cursors.Wait;
@@ -59,7 +60,7 @@ public partial class ResizeWindow : Window
             if (r.Ok) { _busy = false; DialogResult = true; return; }
             ShowError(r.Error ?? L.T("The service did not accept the action."));
         }
-        catch (ServiceUnavailableException ex) { ShowError(ex.Message); }
+        catch (Exception ex) { ShowError(ex.Message); }
         finally
         {
             _busy = false;

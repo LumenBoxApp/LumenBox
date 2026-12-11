@@ -18,20 +18,22 @@ sealed class WebPanelWindow : ToolWindow
     private readonly StackPanel _links = new();
     private readonly Image _qr = new() { Width = 168, Height = 168, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Top };
     private readonly TextBlock _passLabel;
+    private WebPanelInfo _info;
 
     public WebPanelWindow(Func<ListResult?> list) : base(L.T("Web panel"), "", 600)
     {
         _list = list;
-        var info = list()?.WebPanel ?? new WebPanelInfo { Port = 47200 };
+        _info = list()?.WebPanel ?? new WebPanelInfo { Port = 47200 };
         Subtitle.Text = L.T("Your users from the phone’s browser: who is playing, start, shut down and restart.");
-        _on = new Toggle(L.T("Web panel on"), info.Enabled);
+        _on = new Toggle(L.T("Web panel on"), _info.Enabled);
         Body.Children.Add(_on.Button);
         Body.Children.Add(Label(L.T("Port")));
-        _port = Field(L.T("Port"), info.Port.ToString(), 5);
+        _port = Field(L.T("Port"), _info.Port.ToString(), 5);
+        _port.PreviewTextInput += (_, e) => e.Handled = !e.Text.All(char.IsDigit);
         _port.Width = 120;
         _port.HorizontalAlignment = HorizontalAlignment.Left;
         Body.Children.Add(_port);
-        _passLabel = Label(info.HasPassword ? L.T("Change the password (leave it empty to keep it)") : L.T("Password (at least 8 characters)"));
+        _passLabel = Label(_info.HasPassword ? L.T("Change the password (leave it empty to keep it)") : L.T("Password (at least 8 characters)"));
         Body.Children.Add(_passLabel);
         Body.Children.Add(_pass1);
         Body.Children.Add(_pass2);
@@ -50,12 +52,13 @@ sealed class WebPanelWindow : ToolWindow
         close.Margin = new Thickness(0);
         Buttons.Children.Add(save);
         Buttons.Children.Add(close);
-        DrawLinks(info);
+        DrawLinks(_info);
     }
 
     private void DrawLinks(WebPanelInfo info)
     {
-        _links.Children.Clear();
+        _info = info;
+        ClearPanel(_links);
         _qr.Source = null;
         _qr.Visibility = Visibility.Collapsed;
         if (!info.Enabled) { _links.Children.Add(Text(L.T("Off."), 12.5, "Muted")); return; }
@@ -70,7 +73,7 @@ sealed class WebPanelWindow : ToolWindow
             var stop = Lockable(Btn(L.T("Close the public link"), "GhostButton"));
             stop.HorizontalAlignment = HorizontalAlignment.Left;
             stop.Margin = new Thickness(-10, 0, 0, 0);
-            stop.Click += (_, _) => { WebPanelTunnel.Stop(); DrawLinks(_list()?.WebPanel ?? info); };
+            stop.Click += (_, _) => { WebPanelTunnel.Stop(); DrawLinks(_info); };
             _links.Children.Add(stop);
             _links.Children.Add(Hint(L.T("It works while this PC is on, even with LumenBox closed. Each time you open it the address changes."), 0));
         }
@@ -82,10 +85,10 @@ sealed class WebPanelWindow : ToolWindow
             {
                 HideStatus();
                 Busy = true;
-                try { await WebPanelTunnel.StartAsync(info.Port); }
+                try { await WebPanelTunnel.StartAsync(_info.Port); }
                 catch (Exception ex) { ShowError(ex.Message); }
                 finally { Busy = false; }
-                DrawLinks(_list()?.WebPanel ?? info);
+                if (IsLoaded) DrawLinks(_info);
             };
             _links.Children.Add(open);
             _links.Children.Add(Hint(L.T("A Cloudflare address (https), without opening ports on your router. The password still protects it."), 0));
@@ -135,7 +138,7 @@ sealed class WebPanelWindow : ToolWindow
                 var l = await PipeClient.SendAsync(new PipeRequest(Commands.List), 15_000);
                 if (l.List?.WebPanel is { } wi)
                 {
-                    _passLabel.Text = L.T("Change the password (leave it empty to keep it)").ToUpper(L.Culture);
+                    _passLabel.Text = (wi.HasPassword ? L.T("Change the password (leave it empty to keep it)") : L.T("Password (at least 8 characters)")).ToUpper(L.Culture);
                     DrawLinks(wi);
                 }
             }

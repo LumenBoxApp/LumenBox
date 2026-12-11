@@ -22,7 +22,12 @@ sealed class LimitsWindow : ToolWindow
         Body.Children.Add(Label(L.T("Maximum CPU")));
         int cur = s.CpuLimit;
         var options = new List<int> { 25, 50, 75, 100 };
-        if (!options.Contains(cur)) options.Insert(options.FindIndex(o => o > cur), cur);
+        if (!options.Contains(cur))
+        {
+            int idx = options.FindIndex(o => o > cur);
+            if (idx < 0) options.Add(cur);
+            else options.Insert(idx, cur);
+        }
         _limit = new Choice<int>(options.Select(o => (o == 100 ? L.T("No limit") : $"{o} %", o)), cur);
         Body.Children.Add(_limit.Panel);
         Body.Children.Add(Hint(L.T("Of its {0} CPUs. With a limit it never uses more, even if the PC is idle.", s.Cpu ?? 0)));

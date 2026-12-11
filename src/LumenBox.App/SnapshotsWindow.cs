@@ -51,8 +51,9 @@ sealed class SnapshotsWindow : ToolWindow
         var r = await SendAsync(new PipeRequest(Commands.Snapshots, _card.Name));
         Busy = false;
         if (r is null) return;
-        _snaps = JsonSerializer.Deserialize<List<SnapshotInfo>>(r.Message ?? "[]", Protocol.Json) ?? [];
-        _list.Children.Clear();
+        try { _snaps = JsonSerializer.Deserialize<List<SnapshotInfo>>(r.Message ?? "[]", Protocol.Json) ?? []; }
+        catch (JsonException ex) { ShowError(L.T("Invalid response: ") + ex.Message); return; }
+        ClearPanel(_list);
         if (_snaps.Count == 0) _list.Children.Add(Text(L.T("None yet."), 12.5, "Muted"));
         foreach (var s in _snaps.OrderByDescending(x => x.CreatedUtc)) _list.Children.Add(Row(s));
         RefreshEnabled();

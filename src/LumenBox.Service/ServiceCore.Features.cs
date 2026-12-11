@@ -10,7 +10,7 @@ namespace LumenBox.Service;
 sealed partial class ServiceCore
 {
     private UsageMonitor? _monitor;
-    private UsageMonitor Monitor => _monitor ??= new UsageMonitor(settings, _ops, _auto);
+    private UsageMonitor Monitor => _monitor ??= new UsageMonitor(settings, _ops, _auto, _sessions, _gamepads);
     private WebPanel? _web;
 
     /// <summary>Key of the game library actions in Operations (create and delete; it isn't a user).</summary>
@@ -62,7 +62,7 @@ sealed partial class ServiceCore
             case Commands.OnDemand: return OnDemand(req);
             case Commands.History:
             {
-                var (def, fail) = User(req);
+                var (def, fail) = User(req, allowSession: true);
                 if (def is null) return fail;
                 return PipeResponse.Done(JsonSerializer.Serialize(Monitor.History(def.Name), Protocol.Json));
             }
@@ -83,15 +83,16 @@ sealed partial class ServiceCore
         catch (Exception ex) { Log.Warn("Web panel: " + ex.Message); }
     }
 
-    /// <summary>The user of the request, light VM, readable. Otherwise the reason.</summary>
-    private (InstanceDef? Def, PipeResponse? Fail) User(PipeRequest req)
+    /// <summary>The user of the request, readable. By default light VMs only; pass allowSession for features shared with Session users.</summary>
+    private (InstanceDef? Def, PipeResponse? Fail) User(PipeRequest req, bool allowSession = false)
     {
         var name = req.Name?.Trim().ToLowerInvariant();
         if (!InstanceStore.IsValidName(name)) return (null, PipeResponse.Fail("Invalid user name."));
         var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
         if (def is null) return (null, PipeResponse.Fail($"The isolated user '{name}' doesn't exist."));
         if (def.Error is not null) return (null, PipeResponse.Fail(def.Error));
-        if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return (null, PipeResponse.Fail("Only available for light VMs."));
+        bool ok = def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase) || (allowSession && IsSession(def));
+        if (!ok) return (null, PipeResponse.Fail("Only available for light VMs."));
         return (def, null);
     }
 
@@ -406,10 +407,13 @@ sealed partial class ServiceCore
 
     private PipeResponse OnDemand(PipeRequest req)
     {
-        var (def, fail) = User(req);
+        var (def, fail) = User(req, allowSession: true);
         if (def is null) return fail!;
+        bool isSession = IsSession(def);
+        if (isSession && req.Enabled == true)
+            return PipeResponse.Fail("Wake-on-LAN is only available for light VMs.");
         var cur = _auto.OnDemand().GetValueOrDefault(def.Name) ?? new OnDemandSetting();
-        var next = new OnDemandSetting { Wake = req.Enabled ?? cur.Wake, IdleMinutes = req.IdleMinutes ?? cur.IdleMinutes };
+        var next = new OnDemandSetting { Wake = isSession ? false : (req.Enabled ?? cur.Wake), IdleMinutes = req.IdleMinutes ?? cur.IdleMinutes };
         if (next.IdleMinutes is < 0 or > 1440) return PipeResponse.Fail("The idle time has to be between 0 (never) and 1440 minutes.");
         if (next.IdleMinutes is > 0 and < 5) return PipeResponse.Fail("The idle time has to be at least 5 minutes.");
         try { _auto.SetOnDemand(def.Name, next); }
@@ -454,8 +458,8 @@ sealed partial class ServiceCore
         s.Library = d.Library;
         s.Template = d.Template;
         s.Mac = d.Mac;
-        s.SnapshotCount = ReadSnapshots(d).Count;
-        if (onDemand.TryGetValue(d.Name, out var od)) { s.OnDemand = od.Wake; s.IdleMinutes = od.IdleMinutes; }
+        s.SnapshotCount = IsSession(d) ? 0 : ReadSnapshots(d).Count;
+        if (onDemand.TryGetValue(d.Name, out var od)) { s.OnDemand = !IsSession(d) && od.Wake; s.IdleMinutes = od.IdleMinutes; }
         if (s.State == VmStates.Running)
         {
             s.Stream = Monitor.Stream(d.Name);

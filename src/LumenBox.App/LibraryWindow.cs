@@ -16,7 +16,7 @@ sealed class LibraryWindow : ToolWindow
     private readonly Func<IReadOnlyCollection<string>> _names;
     private readonly StackPanel _library = new();
     private readonly StackPanel _templates = new() { Margin = new Thickness(0, 6, 0, 10) };
-    private readonly Choice<int> _size = new([("256 GB", 256), ("512 GB", 512), ("1 TB", 1024), ("2 TB", 2048)], 1024);
+    private readonly Choice<int> _size = new([(L.T("{0} GB", 256), 256), (L.T("{0} GB", 512), 512), (L.T("{0} TB", 1), 1024), (L.T("{0} TB", 2), 2048)], 1024);
     /// <summary>Something was started (the main window refreshes).</summary>
     public bool Changed { get; private set; }
 
@@ -54,7 +54,7 @@ sealed class LibraryWindow : ToolWindow
 
     private void DrawLibrary()
     {
-        _library.Children.Clear();
+        ClearPanel(_library);
         var l = _list();
         var lib = l?.Library;
         if (l?.LibraryOperation is { } op)
@@ -113,8 +113,10 @@ sealed class LibraryWindow : ToolWindow
     {
         var r = await SendAsync(new PipeRequest(Commands.Templates));
         if (r is null) return;
-        var list = JsonSerializer.Deserialize<List<TemplateInfo>>(r.Message ?? "[]", Protocol.Json) ?? [];
-        _templates.Children.Clear();
+        List<TemplateInfo> list;
+        try { list = JsonSerializer.Deserialize<List<TemplateInfo>>(r.Message ?? "[]", Protocol.Json) ?? []; }
+        catch (JsonException ex) { ShowError(L.T("Invalid response: ") + ex.Message); return; }
+        ClearPanel(_templates);
         if (list.Count == 0) _templates.Children.Add(Text(L.T("None yet."), 12.5, "Muted"));
         foreach (var t in list) _templates.Children.Add(Row(t));
         RefreshEnabled();

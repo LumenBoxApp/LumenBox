@@ -72,9 +72,12 @@ function Get-Info {
         $i = Read-LbInstance $n
         $canRead = $true
         try { [void](Unprotect-LbSecret $i.UserPassword) } catch { $canRead = $false }
-        $hcs = (Get-LbBackend $i) -eq 'Hcs'
-        $state = if ($hcs) { Get-LbLiteVmState $i.VmId } else { [string](Get-VM -Name $i.VMName).State }
-        [pscustomobject]@{ Instance = $i; CanReadSecrets = $canRead; Hcs = $hcs; State = $state }
+        $backend = Get-LbBackend $i
+        $hcs = $backend -eq 'Hcs'
+        $state = if ($hcs) { Get-LbLiteVmState $i.VmId }
+                 elseif ($backend -eq 'Session') { (Get-LbSessionState $i.WindowsUser).State }
+                 else { [string](Get-VM -Name $i.VMName).State }
+        [pscustomobject]@{ Instance = $i; CanReadSecrets = $canRead; Backend = $backend; Hcs = $hcs; State = $state }
     } $Name
 }
 
@@ -87,7 +90,14 @@ function Save-DiskCache($d) {
 }
 
 function Get-VmState {
-    & $m { param($n) $x = Read-LbInstance $n; if ((Get-LbBackend $x) -eq 'Hcs') { Get-LbLiteVmState $x.VmId } else { [string](Get-VM -Name $x.VMName).State } } $Name
+    & $m {
+        param($n)
+        $x = Read-LbInstance $n
+        $b = Get-LbBackend $x
+        if ($b -eq 'Hcs') { Get-LbLiteVmState $x.VmId }
+        elseif ($b -eq 'Session') { (Get-LbSessionState $x.WindowsUser).State }
+        else { [string](Get-VM -Name $x.VMName).State }
+    } $Name
 }
 
 # Starts it (if needed) and waits until it is ready for Moonlight. Returns @(ok, message).
@@ -124,8 +134,8 @@ function Invoke-StartAndWait($info, [string]$OkMessage) {
                 try {
                     $s = Invoke-Command @t -Credential (Get-LbCredentialObject $x) -ErrorAction Stop -ScriptBlock {
                         # A copy of another user still has the original's computer name until it restarts once.
-                        $cfg = Get-Content C:\LumenBox\instance.json -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
-                        if ($cfg.ComputerName -and $env:COMPUTERNAME -ne $cfg.ComputerName) { return 'taking its new identity (it restarts once)' }
+                        $cfg = Get-Content C:\LumenBox\instance.json -Raw -Encoding UTF8 -ErrorAction SilentlyContinue | ConvertFrom-Json
+                        if ($cfg -and $cfg.ComputerName -and $env:COMPUTERNAME -ne $cfg.ComputerName) { return 'taking its new identity (it restarts once)' }
                         [bool](Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 })
                     }
                     $s
@@ -181,6 +191,10 @@ try {
     if ($Op -notin 'create', 'prepare' -and $Name -notlike '@*') {
         $info = Get-Info
         Write-Line 'INFO' "State before: $($info.State)."
+        if ($info.Backend -eq 'Session' -and $Op -notin 'stop', 'kill', 'delete', 'pair') {
+            Write-Result $false "'$Name' is a Windows user session: '$Op' is only available for virtual machines."
+            exit 0
+        }
     }
     $backupPassword = $null
     if ($env:LB_BACKUP_PASSWORD) {
@@ -488,12 +502,12 @@ try {
             if ($info.State -ne 'Running') { Write-Result $false "'$Name' is off."; break }
             if (-not $info.CanReadSecrets) { Write-Result $false "I can't get into it. $noSecrets"; break }
             Write-Line 'INFO' "Rescue: $Action$(if ($Action -eq 'Kill') { " (process $ProcessId)" })."
-            $failed = $null; $procs = $null; $msg = $null
+            $failed = $null; $procs = @(); $msg = $null
             try {
                 Invoke-LumenBoxRescue -Name $Name -Action $Action -ProcessId $ProcessId *>&1 | ForEach-Object {
                     if ($_ -is [Management.Automation.InformationRecord]) { $msg = ([string]$_.MessageData) -replace '^\[\d{2}:\d{2}:\d{2}\]\s*', ''; Write-Record $_ }
                     elseif ($_ -is [Management.Automation.WarningRecord] -or $_ -is [Management.Automation.ErrorRecord]) { Write-Record $_ }
-                    else { $procs += @($_) }
+                    else { $procs += $_ }
                 }
             } catch { $failed = Get-InnerMessage $_; Write-Line 'ERROR' $failed }
             if ($failed) { Write-Result $false "It didn't work: $failed (does its Windows respond? If not, use 'Force shutdown')."; break }

@@ -14,7 +14,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Cabecera -->
+        <!-- Header -->
         <DockPanel Margin="0,0,0,14">
             <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
                 <TextBlock Text="&#xE9F9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="White"
@@ -26,7 +26,7 @@
             </StackPanel>
         </DockPanel>
 
-        <!-- Barra: buscar + botones -->
+        <!-- Toolbar: search + buttons -->
         <DockPanel Grid.Row="1" Margin="0,0,0,12">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Style="{StaticResource GhostButton}" Click="Copy_Click" AutomationProperties.Name="{l:T 'Copy all'}" ToolTip="{l:T 'Copy the whole log (or just the filtered part)'}">
@@ -93,7 +93,7 @@
             </ListBox>
         </Border>
 
-        <!-- Pie -->
+        <!-- Footer -->
         <DockPanel Grid.Row="3" Margin="2,10,0,0">
             <TextBlock x:Name="LiveText" DockPanel.Dock="Right" FontSize="11.5" Foreground="{StaticResource Faint}"/>
             <TextBlock x:Name="CountText" FontSize="11.5" Foreground="{StaticResource Faint}"/>

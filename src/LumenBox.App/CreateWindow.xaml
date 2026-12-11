@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:l="clr-namespace:LumenBox.App"
         xmlns:local="clr-namespace:LumenBox.App"
-        Title="{l:T 'New user'}" Width="500" SizeToContent="Height" ResizeMode="NoResize"
+        Title="{l:T 'New user'}" Width="520" SizeToContent="Height" ResizeMode="NoResize"
         Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -14,7 +14,102 @@
             <Setter Property="Padding" Value="12,10"/>
             <Setter Property="Margin" Value="0"/>
         </Style>
+        <Style x:Key="ModeBtn" TargetType="Button" BasedOn="{StaticResource BaseButton}">
+            <Setter Property="Padding" Value="14,12"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="DarkComboItem" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="6" Margin="4,2">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PanelHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#241EE8FF"/>
+                                <Setter Property="Foreground" Value="{StaticResource Cyan}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DarkCombo" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="{StaticResource PanelHi}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource DarkComboItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="ToggleBtn" Focusable="False" ClickMode="Press" Cursor="Hand"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="{StaticResource PanelHi}" BorderBrush="{StaticResource Line}"
+                                                BorderThickness="1" CornerRadius="10" Padding="12,9">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="1" Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="11" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Cyan}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Cyan}"/>
+                                            </Trigger>
+                                            <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ComboBox}}" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Cyan}"/>
+                                            </DataTrigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+                                              Margin="13,9,32,9" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                                <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="220" Margin="0,4,0,0"
+                                        Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="0,4">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                                <Setter TargetName="ToggleBtn" Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="26,22,26,22">
         <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
             <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
@@ -23,9 +118,28 @@
             </Border>
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="{l:T 'New user'}" FontSize="18" FontWeight="SemiBold"/>
-                <TextBlock Text="{l:T 'An isolated Windows with its own VM, shared GPU and Sunshine'}" FontSize="12" Foreground="{StaticResource Muted}"/>
+                <TextBlock x:Name="HeaderSubtitle" Text="{l:T 'Choose between a concurrent Windows user session or an isolated VM'}" FontSize="12" Foreground="{StaticResource Muted}"/>
             </StackPanel>
         </StackPanel>
+
+        <TextBlock Style="{StaticResource Label}" Text="{l:T 'TYPE'}"/>
+        <UniformGrid Columns="2" Margin="0,6,0,6">
+            <Button x:Name="SessionModeBtn" Style="{StaticResource ModeBtn}" Margin="0,0,6,0" Click="SessionMode_Click"
+                    AutomationProperties.Name="{l:T 'Windows user'}">
+                <StackPanel>
+                    <TextBlock Text="{l:T 'Windows user'}" FontSize="13.5" FontWeight="SemiBold"/>
+                    <TextBlock Text="{l:T 'Concurrent session on this PC (fast, no VM)'}" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="VmModeBtn" Style="{StaticResource ModeBtn}" Margin="6,0,0,0" Click="VmMode_Click"
+                    AutomationProperties.Name="{l:T 'Virtual machine (VM)'}">
+                <StackPanel>
+                    <TextBlock Text="{l:T 'Virtual machine (VM)'}" FontSize="13.5" FontWeight="SemiBold"/>
+                    <TextBlock Text="{l:T 'Isolated Windows with its own disk'}" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+            </Button>
+        </UniformGrid>
+        <TextBlock x:Name="ModeHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,0,0,14" Visibility="Collapsed"/>
 
         <TextBlock Style="{StaticResource Label}" Text="{l:T 'NAME'}"/>
         <TextBox x:Name="NameBox" Style="{StaticResource Field}" MaxLength="11" Margin="0,6,0,4" TextChanged="NameBox_TextChanged"
@@ -33,44 +147,77 @@
         <TextBlock x:Name="NameHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,0,0,16"
                    Text="{l:T 'Lowercase letters, numbers and hyphens; starts with a letter (2-11 characters). It is also its Windows user name.'}"/>
 
-        <UniformGrid Columns="2" Margin="0,0,0,8">
-            <StackPanel Margin="0,0,10,0">
-                <TextBlock Style="{StaticResource Label}" Text="{l:T 'MAXIMUM RAM'}"/>
-                <DockPanel Margin="0,6,0,0">
-                    <Button DockPanel.Dock="Left" Style="{StaticResource StepBtn}" Content="&#xE738;" Click="MemDown_Click" AutomationProperties.Name="{l:T 'Less RAM'}"/>
-                    <Button DockPanel.Dock="Right" Style="{StaticResource StepBtn}" Content="&#xE710;" Click="MemUp_Click" AutomationProperties.Name="{l:T 'More RAM'}"/>
-                    <TextBlock x:Name="MemText" Text="8 GB" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </DockPanel>
-            </StackPanel>
-            <StackPanel Margin="10,0,0,0">
-                <TextBlock Style="{StaticResource Label}" Text="CPU"/>
-                <DockPanel Margin="0,6,0,0">
-                    <Button DockPanel.Dock="Left" Style="{StaticResource StepBtn}" Content="&#xE738;" Click="CpuDown_Click" AutomationProperties.Name="{l:T 'Fewer CPUs'}"/>
-                    <Button DockPanel.Dock="Right" Style="{StaticResource StepBtn}" Content="&#xE710;" Click="CpuUp_Click" AutomationProperties.Name="{l:T 'More CPUs'}"/>
-                    <TextBlock x:Name="CpuText" Text="4" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </DockPanel>
-            </StackPanel>
-        </UniformGrid>
-        <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,4,0,16"
-                   Text="{l:T 'RAM is a maximum: the light VM uses it on demand. The whole GPU is shared among all users.'}"/>
+        <!-- Session (DuoStream-style) options -->
+        <StackPanel x:Name="SessionOptionsPanel" Visibility="Collapsed">
+            <Border x:Name="SessionPreflightBorder" CornerRadius="10" Padding="12,9" BorderThickness="1" Visibility="Collapsed" Margin="0,0,0,12">
+                <TextBlock x:Name="SessionPreflightText" FontSize="11.5" TextWrapping="Wrap"/>
+            </Border>
+            <TextBlock Style="{StaticResource Label}" Text="{l:T 'WINDOWS ACCOUNT'}"/>
+            <UniformGrid Columns="2" Margin="0,6,0,10">
+                <Button x:Name="NewAccountBtn" Style="{StaticResource BaseButton}" Margin="0,0,6,0" Padding="10,9" Click="NewAccount_Click"
+                        Content="{l:T 'Create new account'}"/>
+                <Button x:Name="ExistingAccountBtn" Style="{StaticResource BaseButton}" Margin="6,0,0,0" Padding="10,9" Click="ExistingAccount_Click"
+                        Content="{l:T 'Use existing account'}"/>
+            </UniformGrid>
 
-        <TextBlock Style="{StaticResource Label}" Text="{l:T 'DISK (C:)'}"/>
-        <local:DiskSizePicker x:Name="DiskPicker" Margin="0,8,0,0"/>
-        <TextBlock x:Name="DiskHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,6,0,16"/>
+            <StackPanel x:Name="ExistingAccountPanel" Visibility="Collapsed" Margin="0,0,0,14">
+                <TextBlock Style="{StaticResource Label}" Text="{l:T 'EXISTING WINDOWS USER'}"/>
+                <ComboBox x:Name="ExistingUserCombo" Style="{StaticResource DarkCombo}" Margin="0,6,0,10" SelectionChanged="ExistingUser_Changed"
+                          AutomationProperties.Name="{l:T 'Existing Windows user'}"/>
+                <TextBlock Style="{StaticResource Label}" Text="{l:T 'WINDOWS PASSWORD'}"/>
+                <DockPanel Margin="0,6,0,6">
+                    <Button x:Name="TestCredsButton" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="8,0,0,0" Padding="14,8"
+                            Content="{l:T 'Test credentials'}" IsEnabled="False" Click="TestCreds_Click"/>
+                    <PasswordBox x:Name="ExistingPasswordBox" Style="{StaticResource PasswordField}" Margin="0" FontSize="13" Padding="11,8"
+                                 AutomationProperties.Name="{l:T 'Windows password'}" PasswordChanged="ExistingPassword_Changed"/>
+                </DockPanel>
+                <TextBlock x:Name="CredTestText" FontSize="12" TextWrapping="Wrap" Margin="2,0,0,4" Visibility="Collapsed"/>
+                <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,0,0,0"
+                           Text="{l:T 'Needed to open the background Windows session. Stored encrypted on this PC.'}"/>
+            </StackPanel>
+        </StackPanel>
 
-        <!-- Drive for its disk (only with more than one drive that can hold users) -->
-        <StackPanel x:Name="DriveBox" Visibility="Collapsed">
-            <TextBlock Style="{StaticResource Label}" Text="{l:T 'SAVE ITS DISK ON'}"/>
-            <WrapPanel x:Name="DrivePanel" Margin="0,8,-8,0"/>
-            <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,2,0,16"
-                       Text="{l:T 'Its disk, snapshots and its part of the game library go there. The Windows base image stays in the data folder. You can move it later.'}"/>
+        <!-- VM (HCS) options -->
+        <StackPanel x:Name="VmOptionsPanel">
+            <UniformGrid Columns="2" Margin="0,0,0,8">
+                <StackPanel Margin="0,0,10,0">
+                    <TextBlock Style="{StaticResource Label}" Text="{l:T 'MAXIMUM RAM'}"/>
+                    <DockPanel Margin="0,6,0,0">
+                        <Button DockPanel.Dock="Left" Style="{StaticResource StepBtn}" Content="&#xE738;" Click="MemDown_Click" AutomationProperties.Name="{l:T 'Less RAM'}"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource StepBtn}" Content="&#xE710;" Click="MemUp_Click" AutomationProperties.Name="{l:T 'More RAM'}"/>
+                        <TextBlock x:Name="MemText" Text="8 GB" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+                <StackPanel Margin="10,0,0,0">
+                    <TextBlock Style="{StaticResource Label}" Text="CPU"/>
+                    <DockPanel Margin="0,6,0,0">
+                        <Button DockPanel.Dock="Left" Style="{StaticResource StepBtn}" Content="&#xE738;" Click="CpuDown_Click" AutomationProperties.Name="{l:T 'Fewer CPUs'}"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource StepBtn}" Content="&#xE710;" Click="CpuUp_Click" AutomationProperties.Name="{l:T 'More CPUs'}"/>
+                        <TextBlock x:Name="CpuText" Text="4" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </UniformGrid>
+            <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,4,0,16"
+                       Text="{l:T 'RAM is a maximum: the light VM uses it on demand. The whole GPU is shared among all users.'}"/>
+
+            <TextBlock Style="{StaticResource Label}" Text="{l:T 'DISK (C:)'}"/>
+            <local:DiskSizePicker x:Name="DiskPicker" Margin="0,8,0,0"/>
+            <TextBlock x:Name="DiskHint" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,6,0,16"/>
+
+            <!-- Drive for its disk (only with more than one drive that can hold users) -->
+            <StackPanel x:Name="DriveBox" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource Label}" Text="{l:T 'SAVE ITS DISK ON'}"/>
+                <WrapPanel x:Name="DrivePanel" Margin="0,8,-8,0"/>
+                <TextBlock FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap" Margin="2,2,0,16"
+                           Text="{l:T 'Its disk, snapshots and its part of the game library go there. The Windows base image stays in the data folder. You can move it later.'}"/>
+            </StackPanel>
         </StackPanel>
 
         <Border CornerRadius="12" Padding="14,11" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,16">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="{StaticResource Cyan}"
                            VerticalAlignment="Top" Margin="0,1,10,0"/>
-                <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                <TextBlock x:Name="InfoBannerText" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
                            Text="{l:T 'It is created right away and then starts for the first time to install Sunshine, the virtual display and audio: about 4-5 minutes. You will see it on its card.'}"/>
             </DockPanel>
         </Border>
@@ -85,4 +232,5 @@
             <Button x:Name="CloseButton" Style="{StaticResource BaseButton}" Content="{l:T 'Cancel'}" IsCancel="True" Margin="0"/>
         </StackPanel>
     </StackPanel>
+    </ScrollViewer>
 </Window>

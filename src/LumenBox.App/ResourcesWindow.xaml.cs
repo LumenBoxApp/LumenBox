@@ -29,7 +29,7 @@ public partial class ResourcesWindow : Window
         Closing += (_, e) => e.Cancel = _busy;
 
         TitleText.Text = L.T("RAM and CPU of “{0}”", name);
-        CurrentText.Text = L.T("Now: {0}  ·  {1}", currentMemGB is int m ? $"{m} GB" : L.T("RAM not available"), currentCpu is int c ? L.T("{0} CPUs", c) : L.T("CPUs not available"));
+        CurrentText.Text = L.T("Now: {0}  ·  {1}", currentMemGB is int m ? L.T("{0} GB", m) : L.T("RAM not available"), currentCpu is int c ? L.T("{0} CPUs", c) : L.T("CPUs not available"));
         RunningBox.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         _mem = Math.Clamp(currentMemGB ?? 8, MinMem, MaxMem);
         _cpu = Math.Clamp(currentCpu ?? 4, MinCpu, _maxCpu);
@@ -60,6 +60,7 @@ public partial class ResourcesWindow : Window
     private async void Ok_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || (_mem == _curMem && _cpu == _curCpu)) return;
+        StatusBorder.Visibility = Visibility.Collapsed;
         _busy = true;
         CloseButton.IsEnabled = false;
         UpdateNumbers();
@@ -70,7 +71,7 @@ public partial class ResourcesWindow : Window
             if (r.Ok) { _busy = false; DialogResult = true; return; }
             ShowError(r.Error ?? L.T("The service did not accept the action."));
         }
-        catch (ServiceUnavailableException ex) { ShowError(ex.Message); }
+        catch (Exception ex) { ShowError(ex.Message); }
         finally
         {
             _busy = false;

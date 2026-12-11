@@ -34,12 +34,14 @@ public partial class ShareWindow : Window
         CopyUrlButton.IsEnabled = _url is not null;
         OpenTunnelButton.IsEnabled = !_busy && _url is null && ShareTunnel.Available && running;
         CloseTunnelButton.IsEnabled = !_busy && _url is not null;
-        if (ShareTunnel.StartedUtc() is DateTime since && _url is not null)
-            TunnelHint.Text = L.T("Open since {0:HH:mm}. It stays open even if you close LumenBox.", since.ToLocalTime());
+        TunnelHint.Text = ShareTunnel.StartedUtc() is DateTime since && _url is not null
+            ? L.T("Open since {0:HH:mm}. It stays open even if you close LumenBox.", since.ToLocalTime())
+            : L.T("Each time you open it you get a new address. It stays open even if you close LumenBox.");
 
         NewPinButton.IsEnabled = !_busy && running;
         CopyPinButton.IsEnabled = _pin is not null;
         CopyMessageButton.IsEnabled = _url is not null && _pin is not null;
+        if (!CopyMessageButton.IsEnabled) CopyMessageText.Text = L.T("Copy message for your friend (link + PIN)");
 
         var others = ShareTunnel.OtherInstances();
         OthersBox.Visibility = others.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -89,6 +91,7 @@ public partial class ShareWindow : Window
         if (pin is null) throw new InvalidOperationException(L.T("MoonlightWeb didn’t give a PIN. ") + output);
         _pin = pin;
         PinText.Text = pin;
+        CopyMessageText.Text = L.T("Copy message for your friend (link + PIN)");
     });
 
     private void CopyUrl_Click(object sender, RoutedEventArgs e) => Copy(_url);

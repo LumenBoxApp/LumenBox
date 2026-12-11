@@ -29,7 +29,7 @@ public partial class PairWindow : Window
 
     private async void Pair_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || PinBox.Text.Length != 4) return;
+        if (_busy || PinBox.Text.Length != 4 || !PinBox.Text.All(char.IsAsciiDigit)) return;
         SetBusy(true);
         ShowStatus(L.T("Sending the PIN to Sunshine…"), "#FFB547");
         try
@@ -48,7 +48,7 @@ public partial class PairWindow : Window
                 PinBox.Focus();
             }
         }
-        catch (ServiceUnavailableException ex) { ShowStatus("✖ " + ex.Message, "#FF5C7A"); }
+        catch (Exception ex) { ShowStatus("✖ " + ex.Message, "#FF5C7A"); }
         finally { SetBusy(false); }
     }
 
@@ -56,7 +56,7 @@ public partial class PairWindow : Window
     {
         _busy = busy;
         PinBox.IsEnabled = ClientBox.IsEnabled = CloseButton.IsEnabled = !busy;
-        PairButton.IsEnabled = !busy && PinBox.Text.Length == 4;
+        PairButton.IsEnabled = !busy && PinBox.Text.Length == 4 && PinBox.Text.All(char.IsAsciiDigit);
         Cursor = busy ? Cursors.Wait : null;
     }
 

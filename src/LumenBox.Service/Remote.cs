@@ -362,7 +362,10 @@ sealed class SunshineApi : IDisposable
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(8));
-        var node = JsonNode.Parse(await _http.GetStringAsync("pin", cts.Token));
+        var text = await _http.GetStringAsync("pin", cts.Token);
+        JsonNode? node;
+        try { node = JsonNode.Parse(text); }
+        catch (JsonException) { return []; }
         var list = new List<Pending>();
         if (node?["pairings"] is JsonArray arr)
             foreach (var p in arr)
@@ -374,23 +377,57 @@ sealed class SunshineApi : IDisposable
     public async Task<bool> SendPinAsync(string pairingId, string pin, string clientName, CancellationToken ct)
     {
         var body = new JsonObject { ["pairing_id"] = pairingId, ["pin"] = pin, ["name"] = clientName };
-        using var resp = await _http.PostAsync("pin", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var resp = await _http.PostAsync("pin", content, ct);
         var text = await resp.Content.ReadAsStringAsync(ct);
-        var status = JsonNode.Parse(text)?["status"];
-        return status is not null && (status.ToString().Equals("true", StringComparison.OrdinalIgnoreCase));
+        if (!resp.IsSuccessStatusCode && string.IsNullOrWhiteSpace(text)) return false;
+        try
+        {
+            var status = JsonNode.Parse(text)?["status"];
+            return status is not null && status.ToString().Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>Lists all paired Moonlight devices.</summary>
+    public async Task<List<PairedClientInfo>> ListClientsAsync(CancellationToken ct)
+    {
+        var text = await _http.GetStringAsync("clients/list", ct);
+        JsonNode? node;
+        try { node = JsonNode.Parse(text); }
+        catch (JsonException) { return []; }
+        var list = new List<PairedClientInfo>();
+        if (node?["named_certs"] is JsonArray arr)
+            foreach (var c in arr)
+                if (c?["uuid"]?.ToString() is { Length: > 0 } uuid)
+                    list.Add(new PairedClientInfo { Uuid = uuid, Name = c["name"]?.ToString() ?? "Moonlight" });
+        return list;
+    }
+
+    /// <summary>Unpairs one device by UUID.</summary>
+    public async Task<bool> UnpairByUuidAsync(string uuid, CancellationToken ct)
+    {
+        var body = new JsonObject { ["uuid"] = uuid };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var resp = await _http.PostAsync("clients/unpair", content, ct);
+        return resp.IsSuccessStatusCode;
     }
 
     /// <summary>Unpairs the devices with that name. Returns how many.</summary>
     public async Task<int> UnpairByNameAsync(string clientName, CancellationToken ct)
     {
-        var node = JsonNode.Parse(await _http.GetStringAsync("clients/list", ct));
+        var text = await _http.GetStringAsync("clients/list", ct);
+        JsonNode? node;
+        try { node = JsonNode.Parse(text); }
+        catch (JsonException) { return 0; }
         int n = 0;
         if (node?["named_certs"] is JsonArray arr)
             foreach (var c in arr)
                 if (string.Equals(c?["name"]?.ToString(), clientName, StringComparison.Ordinal) && c?["uuid"]?.ToString() is { Length: > 0 } uuid)
                 {
                     var body = new JsonObject { ["uuid"] = uuid };
-                    using var resp = await _http.PostAsync("clients/unpair", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+                    using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+                    using var resp = await _http.PostAsync("clients/unpair", content, ct);
                     resp.EnsureSuccessStatusCode();
                     n++;
                 }
@@ -438,19 +475,23 @@ sealed class InvitePairer(Settings settings)
         catch (Exception ex) when (!ct.IsCancellationRequested) { Log.Warn($"'{d.Name}': couldn't put {d.WarpIp} in the WARP group: {ex.Message}"); }
     }
 
-    private DateTime _lastPrune = DateTime.MinValue;
+    private DateTime _nextPrune = DateTime.MinValue;
+    private int _pruneFailures;
+    private string? _lastPruneError;
+    private DateTime _lastPruneWarnUtc = DateTime.MinValue;
 
     /// <summary>
-    /// With the broker, every 2 minutes: removes from the group the IPs that no longer belong there. Each IP joins with a
-    /// tag ("vm:&lt;user&gt;" or "inv:&lt;invitation&gt;"), so its owner is known even if it changes:
+    /// With the broker, every 2 minutes (backing off up to 30 minutes when offline): removes from the group the IPs
+    /// that no longer belong there. Each IP joins with a tag ("vm:&lt;user&gt;" or "inv:&lt;invitation&gt;"), so its owner is known even if it changes:
     /// - vm: stays if it is that user's current WARP IP;
     /// - inv: stays if the invitation exists, isn't being removed and is paired or still valid (halfway through pairing);
     /// - no tag (old invitations): if it belongs to a user or to a paired friend, or if there is any pending invitation.
     /// </summary>
     private async Task PruneStrangersAsync(WarpConfig cfg, List<InstanceDef> all, CancellationToken ct)
     {
-        if (DateTime.UtcNow - _lastPrune < TimeSpan.FromMinutes(2)) return;
-        _lastPrune = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        if (now < _nextPrune) return;
+        _nextPrune = now.AddMinutes(2);
         if (all.Any(d => d.Error is not null)) return;   // without reading a user properly its IP is unknown: better touch nothing
         var vmIps = all.Where(d => d.WarpIp is not null && d.WarpDeviceId is not null).ToDictionary(d => d.Name, d => d.WarpIp!);
         var invites = all.SelectMany(d => InviteStore.Load(settings.StorageRoot, d.Name)).ToList();
@@ -467,26 +508,45 @@ sealed class InvitePairer(Settings settings)
         try
         {
             var (ips, tags) = await Broker.MembersAsync(cfg, ct);
+            if (_pruneFailures > 0)
+            {
+                Log.Info("WARP broker: connection restored.");
+                _pruneFailures = 0;
+                _lastPruneError = null;
+            }
             // Two joins at the same time in the same group can overwrite each other in the broker: if a user's IP is missing, it joins again.
             foreach (var (name, ip) in vmIps)
                 if (!ips.Contains(ip) && _joined.Remove(name + "|" + ip))
                     Log.Warn($"'{name}': {ip} was no longer in the WARP group; putting it back.");
-            var gone =ips.Where(ip => !Keep(ip, tags.GetValueOrDefault(ip))).ToList();
+            var gone = ips.Where(ip => !Keep(ip, tags.GetValueOrDefault(ip))).ToList();
             if (gone.Count > 0) await Broker.LeaveQuietAsync(settings.StorageRoot, gone, "no longer belongs to any user or friend with access");
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested) { Log.Warn("WARP broker: couldn't check the group: " + ex.Message); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _pruneFailures++;
+            int backoffMin = _pruneFailures switch { 1 => 2, 2 => 4, 3 => 8, 4 => 15, _ => 30 };
+            _nextPrune = DateTime.UtcNow.AddMinutes(backoffMin);
+            if (!string.Equals(ex.Message, _lastPruneError, StringComparison.Ordinal) || DateTime.UtcNow - _lastPruneWarnUtc >= TimeSpan.FromHours(1))
+            {
+                _lastPruneError = ex.Message;
+                _lastPruneWarnUtc = DateTime.UtcNow;
+                Log.Warn($"WARP broker: couldn't check the group: {ex.Message} (retrying in {backoffMin} min).");
+            }
+        }
     }
 
     private async Task TickAsync(CancellationToken ct)
     {
+        if (_tried.Count > 500) _tried.Clear();
         var cfg = WarpConfig.Load(settings.StorageRoot);
         var all = InstanceStore.LoadAll(settings.StorageRoot).ToList();
         if (cfg is { UsesBroker: true }) await PruneStrangersAsync(cfg, all, ct);
         foreach (var d in all)
         {
-            if (cfg is { UsesBroker: true } && d.Error is null && d.WarpIp is not null && d.WarpDeviceId is not null)
+            if (d.Error is not null || !d.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase)) continue;
+            if (cfg is { UsesBroker: true } && d.WarpIp is not null && d.WarpDeviceId is not null)
                 await EnsureJoinedAsync(cfg, d, ct);
-            if (d.Error is not null || d.Ip is null || d.Port is not int port) continue;
+            if (d.Ip is null || d.Port is not int port) continue;
             var invites = InviteStore.Load(settings.StorageRoot, d.Name);
             var pending = invites.FirstOrDefault(i => i.Pending);
             var revoking = invites.Where(i => i.Revoking).ToList();

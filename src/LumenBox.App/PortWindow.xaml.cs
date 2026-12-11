@@ -14,7 +14,7 @@ public partial class PortWindow : Window
     private readonly IReadOnlyDictionary<string, int> _others;
     private bool _busy;
 
-    public PortWindow(string name, int? currentPort, bool running, IReadOnlyDictionary<string, int> otherPorts, string? hostAddress)
+    public PortWindow(string name, int? currentPort, bool running, IReadOnlyDictionary<string, int> otherPorts, string? hostAddress, bool isSession = false)
     {
         InitializeComponent();
         _name = name;
@@ -27,6 +27,8 @@ public partial class PortWindow : Window
         TitleText.Text = L.T("Change the port of “{0}”", name);
         CurrentText.Text = currentPort is int c ? L.T("Now: {0}", (hostAddress is null ? "" : hostAddress + ":") + c) : L.T("Current port: not available");
         RunningBox.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+        if (isSession)
+            RunningText.Text = L.T("It is on: its Windows session and Sunshine restart on the new port (a few seconds). If someone is playing, their session will be cut off.");
         PortBox.Text = currentPort?.ToString() ?? "";
         Validate();
     }
@@ -57,11 +59,12 @@ public partial class PortWindow : Window
     }
 
     private void PortBox_PreviewTextInput(object sender, TextCompositionEventArgs e) => e.Handled = !e.Text.All(char.IsDigit);
-    private void PortBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => Validate();
+    private void PortBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) { StatusBorder.Visibility = Visibility.Collapsed; Validate(); }
 
     private async void Ok_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || Problem(out var port) is not null) return;
+        StatusBorder.Visibility = Visibility.Collapsed;
         _busy = true;
         OkButton.IsEnabled = CloseButton.IsEnabled = PortBox.IsEnabled = false;
         Cursor = Cursors.Wait;
@@ -71,7 +74,7 @@ public partial class PortWindow : Window
             if (r.Ok) { _busy = false; DialogResult = true; return; }
             ShowError(r.Error ?? L.T("The service did not accept the action."));
         }
-        catch (ServiceUnavailableException ex) { ShowError(ex.Message); }
+        catch (Exception ex) { ShowError(ex.Message); }
         finally
         {
             _busy = false;

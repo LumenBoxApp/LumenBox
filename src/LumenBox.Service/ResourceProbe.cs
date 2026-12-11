@@ -15,6 +15,7 @@ sealed partial class ResourceProbe : IDisposable
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, (DateTime At, TimeSpan Cpu)> _cpuPrev = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (DateTime At, Dictionary<int, (DateTime StartUtc, TimeSpan Cpu)> Pids)> _sessionCpuPrev = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, string?> _vmwpVmId = new();
     private IntPtr _query, _gpuUtil, _gpuMem;
     private bool _pdhReady, _pdhPrimed;
@@ -34,65 +35,188 @@ sealed partial class ResourceProbe : IDisposable
         catch (Exception ex) { Log.Warn("GPU counters not available: " + ex.Message); }
     }
 
-    /// <summary>Samples all the VMs at once. vms: name → VmId (only the running ones).</summary>
-    public Dictionary<string, Sample> Measure(IReadOnlyDictionary<string, string?> vms)
+    /// <summary>Samples all running VMs and concurrent Windows sessions in a single PDH collection pass.</summary>
+    public Dictionary<string, Sample> MeasureAll(IReadOnlyDictionary<string, string?> vms, IReadOnlyDictionary<string, int> sessions)
     {
         lock (_gate)
         {
             var result = new Dictionary<string, Sample>(StringComparer.OrdinalIgnoreCase);
+            if (vms.Count == 0 && sessions.Count == 0)
+            {
+                _cpuPrev.Clear();
+                _sessionCpuPrev.Clear();
+                return result;
+            }
+
             var now = DateTime.UtcNow;
             int cpus = Environment.ProcessorCount;
 
-            // GPU: a single counter read for all of them.
-            Dictionary<int, double>? gpuByPid = null;
+            // GPU: a single PDH collection for both VMs and Sessions so rate counters share one consistent interval.
+            Dictionary<(int Pid, string Engine), double>? gpuPerEngine = null;
             Dictionary<int, long>? memByPid = null;
             if (_pdhReady && PdhCollectQueryData(_query) == 0)
             {
-                if (_pdhPrimed) gpuByPid = ReadGpuUtil();
+                if (_pdhPrimed) gpuPerEngine = ReadGpuUtilPerEngine();
                 memByPid = ReadGpuMem();
                 _pdhPrimed = true;
             }
-            var pidByVmId = MapVmwp();
 
-            foreach (var (name, vmId) in vms)
+            // ── HCS VMs ──
+            if (vms.Count > 0)
             {
-                double? cpu = null;
-                var p = Process.GetProcessesByName("vmmemLumenBox-" + name).FirstOrDefault();
-                if (p is not null)
+                Dictionary<int, double>? gpuByPid = gpuPerEngine?
+                    .GroupBy(kv => kv.Key.Pid)
+                    .ToDictionary(g => g.Key, g => g.Max(kv => kv.Value));
+                var pidByVmId = MapVmwp();
+
+                foreach (var (name, vmId) in vms)
                 {
+                    double? cpu = null;
+                    Process[] procs;
+                    try { procs = Process.GetProcessesByName("vmmemLumenBox-" + name); }
+                    catch { procs = []; }
                     try
                     {
-                        var t = p.TotalProcessorTime;
-                        if (_cpuPrev.TryGetValue(name, out var prev) && now > prev.At)
-                            cpu = Math.Clamp((t - prev.Cpu).TotalMilliseconds / ((now - prev.At).TotalMilliseconds * cpus) * 100, 0, 100);
-                        _cpuPrev[name] = (now, t);
+                        if (procs.Length > 0)
+                        {
+                            var t = procs[0].TotalProcessorTime;
+                            if (_cpuPrev.TryGetValue(name, out var prev) && now > prev.At)
+                                cpu = Math.Clamp((t - prev.Cpu).TotalMilliseconds / ((now - prev.At).TotalMilliseconds * cpus) * 100, 0, 100);
+                            _cpuPrev[name] = (now, t);
+                        }
+                        else _cpuPrev.Remove(name);
                     }
                     catch { }
-                    finally { p.Dispose(); }
-                }
-                else _cpuPrev.Remove(name);
+                    finally { foreach (var p in procs) p.Dispose(); }
 
-                double? gpu = null; long? mem = null;
-                if (vmId is not null && pidByVmId.TryGetValue(vmId, out var pid))
-                {
-                    if (gpuByPid is not null) gpu = gpuByPid.TryGetValue(pid, out var g) ? Math.Clamp(g, 0, 100) : 0;
-                    if (memByPid is not null) mem = memByPid.TryGetValue(pid, out var mb) ? mb : 0;
+                    double? gpu = null; long? mem = null;
+                    if (vmId is not null && pidByVmId.TryGetValue(vmId, out var pid))
+                    {
+                        if (gpuByPid is not null) gpu = gpuByPid.TryGetValue(pid, out var g) ? Math.Clamp(g, 0, 100) : 0;
+                        if (memByPid is not null) mem = memByPid.TryGetValue(pid, out var mb) ? mb : 0;
+                    }
+                    result[name] = new Sample(cpu, gpu, mem);
                 }
-                result[name] = new Sample(cpu, gpu, mem);
             }
+            foreach (var stale in _cpuPrev.Keys.Where(k => !vms.ContainsKey(k)).ToList()) _cpuPrev.Remove(stale);
+
+            // ── Concurrent Windows Sessions ──
+            if (sessions.Count > 0)
+            {
+                var targetSids = sessions.Values.Where(s => s > 0).ToHashSet();
+                var bySession = new Dictionary<int, Dictionary<int, (DateTime StartUtc, TimeSpan Cpu)>>();
+                var pidsBySession = new Dictionary<int, List<int>>();
+                foreach (var p in Process.GetProcesses())
+                {
+                    using (p)
+                    {
+                        try
+                        {
+                            int sid = p.SessionId;
+                            if (!targetSids.Contains(sid)) continue;
+                            if (!pidsBySession.TryGetValue(sid, out var pidList))
+                                pidsBySession[sid] = pidList = [];
+                            pidList.Add(p.Id);
+
+                            var cpuTime = p.TotalProcessorTime;
+                            DateTime startUtc = DateTime.MinValue;
+                            try { startUtc = p.StartTime.ToUniversalTime(); } catch { }
+                            if (!bySession.TryGetValue(sid, out var map))
+                                bySession[sid] = map = new Dictionary<int, (DateTime, TimeSpan)>();
+                            map[p.Id] = (startUtc, cpuTime);
+                        }
+                        catch { }
+                    }
+                }
+
+                // Group per-engine GPU utilization by PID for fast lookup.
+                Dictionary<int, List<(string Engine, double Value)>>? enginesByPid = null;
+                if (gpuPerEngine is not null)
+                {
+                    enginesByPid = new Dictionary<int, List<(string, double)>>();
+                    foreach (var ((pid, engine), val) in gpuPerEngine)
+                    {
+                        if (!enginesByPid.TryGetValue(pid, out var list))
+                            enginesByPid[pid] = list = [];
+                        list.Add((engine, val));
+                    }
+                }
+
+                foreach (var (name, sid) in sessions)
+                {
+                    double? cpu = null;
+                    double? gpu = null;
+                    long? mem = null;
+                    if (pidsBySession.TryGetValue(sid, out var pids))
+                    {
+                        var curMap = bySession.GetValueOrDefault(sid) ?? new Dictionary<int, (DateTime, TimeSpan)>();
+                        if (_sessionCpuPrev.TryGetValue(name, out var prev) && now > prev.At)
+                        {
+                            double wallMs = (now - prev.At).TotalMilliseconds;
+                            double maxDeltaMs = wallMs * cpus;
+                            double deltaMs = 0;
+                            foreach (var (pid, (startUtc, cpuTime)) in curMap)
+                            {
+                                if (prev.Pids.TryGetValue(pid, out var pPrev) && pPrev.StartUtc == startUtc)
+                                {
+                                    var d = (cpuTime - pPrev.Cpu).TotalMilliseconds;
+                                    if (d > 0) deltaMs += d;
+                                }
+                                else if (startUtc != DateTime.MinValue && startUtc >= prev.At)
+                                {
+                                    deltaMs += Math.Min(cpuTime.TotalMilliseconds, maxDeltaMs);
+                                }
+                            }
+                            cpu = Math.Clamp(deltaMs / maxDeltaMs * 100, 0, 100);
+                        }
+                        _sessionCpuPrev[name] = (now, curMap);
+
+                        if (enginesByPid is not null)
+                        {
+                            // Sum utilization per engine across all session PIDs and take the busiest engine (like Task Manager).
+                            var engineTotals = new Dictionary<string, double>(StringComparer.Ordinal);
+                            foreach (var pid in pids)
+                            {
+                                if (!enginesByPid.TryGetValue(pid, out var list)) continue;
+                                foreach (var (eng, v) in list)
+                                    engineTotals[eng] = engineTotals.GetValueOrDefault(eng) + v;
+                            }
+                            gpu = engineTotals.Count > 0 ? Math.Clamp(engineTotals.Values.Max(), 0, 100) : 0;
+                        }
+                        if (memByPid is not null)
+                        {
+                            long m = 0;
+                            foreach (var pid in pids) if (memByPid.TryGetValue(pid, out var v)) m += v;
+                            mem = m;
+                        }
+                    }
+                    else _sessionCpuPrev.Remove(name);
+                    result[name] = new Sample(cpu, gpu, mem);
+                }
+            }
+            foreach (var stale in _sessionCpuPrev.Keys.Where(k => !sessions.ContainsKey(k)).ToList()) _sessionCpuPrev.Remove(stale);
+
             return result;
         }
     }
 
-    [GeneratedRegex(@"pid_(\d+)_.*_(eng_\d+)_engtype_", RegexOptions.CultureInvariant)]
+    /// <summary>Samples all the VMs at once. vms: name → VmId (only the running ones).</summary>
+    public Dictionary<string, Sample> Measure(IReadOnlyDictionary<string, string?> vms) =>
+        MeasureAll(vms, new Dictionary<string, int>());
+
+    /// <summary>Samples concurrent Windows user sessions (name -> SessionId) using process CPU time and PDH GPU counters.</summary>
+    public Dictionary<string, Sample> MeasureSessions(IReadOnlyDictionary<string, int> sessions) =>
+        MeasureAll(new Dictionary<string, string?>(), sessions);
+
+    [GeneratedRegex(@"pid_(\d+)_(.*_eng_\d+)_engtype_", RegexOptions.CultureInvariant)]
     private static partial Regex EngineName();
     [GeneratedRegex(@"pid_(\d+)_", RegexOptions.CultureInvariant)]
     private static partial Regex PidName();
 
-    private Dictionary<int, double> ReadGpuUtil()
+    private Dictionary<(int Pid, string Engine), double> ReadGpuUtilPerEngine()
     {
-        // Per process and engine its instances are added up; the process % is that of its busiest engine.
-        var perEngine = new Dictionary<(int, string), double>();
+        // Per process and engine its instances are added up.
+        var perEngine = new Dictionary<(int Pid, string Engine), double>();
         foreach (var (name, value) in ReadArray(_gpuUtil))
         {
             var m = EngineName().Match(name);
@@ -100,7 +224,7 @@ sealed partial class ResourceProbe : IDisposable
             var key = (int.Parse(m.Groups[1].Value), m.Groups[2].Value);
             perEngine[key] = perEngine.GetValueOrDefault(key) + value;
         }
-        return perEngine.GroupBy(kv => kv.Key.Item1).ToDictionary(g => g.Key, g => g.Max(kv => kv.Value));
+        return perEngine;
     }
 
     private Dictionary<int, long> ReadGpuMem()
@@ -184,7 +308,12 @@ sealed partial class ResourceProbe : IDisposable
 
     public void Dispose()
     {
-        if (_query != IntPtr.Zero) { PdhCloseQuery(_query); _query = IntPtr.Zero; }
+        lock (_gate)
+        {
+            _pdhReady = false;
+            _pdhPrimed = false;
+            if (_query != IntPtr.Zero) { PdhCloseQuery(_query); _query = IntPtr.Zero; }
+        }
     }
 
     // ── P/Invoke ──

@@ -61,8 +61,17 @@ public partial class LogWindow : Window
             var text = sr.ReadToEnd();
             _lastLength = fi.Length;
             _lastWrite = fi.LastWriteTimeUtc;
-            _all = text.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').Select(Classify).ToList();
-            var finished = text.Contains("PowerShell exit code", StringComparison.Ordinal);
+            var trimmed = text.Replace("\r\n", "\n").TrimEnd('\n');
+            var rawLines = trimmed.Length == 0 ? [] : trimmed.Split('\n');
+            _all = rawLines.Select(Classify).ToList();
+            var lastLine = rawLines.Length > 0 ? rawLines[^1] : "";
+            bool isSessionLog = text.Contains("LumenBox (Session):", StringComparison.Ordinal);
+            bool finished = text.Contains("PowerShell exit code", StringComparison.Ordinal)
+                         || text.Contains("Action cut off:", StringComparison.Ordinal)
+                         || text.Contains("was stopped.", StringComparison.Ordinal)
+                         || (isSessionLog && (lastLine.Contains("[OK]", StringComparison.Ordinal)
+                                              || lastLine.Contains("[FAIL]", StringComparison.Ordinal)
+                                              || lastLine.Contains("[ERROR]", StringComparison.Ordinal)));
             LiveText.Text = finished ? L.T("Finished · {0:dd/MM HH:mm:ss}", fi.LastWriteTime) : L.T("● In progress: updates by itself");
             LiveText.Foreground = finished ? Dim : Warn;
         }
@@ -74,11 +83,12 @@ public partial class LogWindow : Window
     private static Line Classify(string s)
     {
         Brush b =
-            s.Contains("[ERROR]") || s.Contains("[FAIL]") || s.Contains("[stderr]") ? Err :
-            s.Contains("[WARN]") ? Warn :
-            s.Contains("[OK]") ? Ok :
+            s.Contains("[ERROR]") || s.Contains("[FAIL]") || s.Contains("[stderr]")
+                || s.Contains("ERROR:") || s.Contains("FATAL:") || s.Contains("LOGON_ERROR:") ? Err :
+            s.Contains("[WARN]") || s.Contains("WARN:") || s.Contains("Warning:") || s.Contains("DISCONNECTED:") ? Warn :
+            s.Contains("[OK]") || s.Contains("STATE:LOGIN_COMPLETE") || s.Contains("STATE:CONNECTED") ? Ok :
             s.Contains("[OUTPUT]") ? Dim :
-            s.StartsWith("LumenBox:") || s.StartsWith("Module:") || s.StartsWith("PowerShell exit code") ? Info :
+            s.StartsWith("LumenBox:") || s.Contains("LumenBox (Session):") || s.StartsWith("Module:") || s.StartsWith("PowerShell exit code") ? Info :
             Normal;
         return new Line(s, b);
     }

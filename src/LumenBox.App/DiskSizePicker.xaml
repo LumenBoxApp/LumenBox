@@ -63,7 +63,7 @@
             <Button DockPanel.Dock="Right" Style="{StaticResource StepBtn}" Content="&#xE710;" Click="Up_Click"
                     AutomationProperties.Name="{l:T '1 GB more'}" ToolTip="{l:T '1 GB more'}"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,8,0">
-                <TextBox x:Name="Box" Style="{StaticResource Field}" Width="72" HorizontalContentAlignment="Right" MaxLength="4"
+                <TextBox x:Name="Box" Style="{StaticResource Field}" Width="72" Margin="0" HorizontalContentAlignment="Right" MaxLength="4"
                          FontSize="15" FontWeight="SemiBold" Padding="8,5" AutomationProperties.Name="{l:T 'Size in GB'}"
                          PreviewTextInput="Box_PreviewTextInput" LostKeyboardFocus="Box_LostKeyboardFocus" KeyDown="Box_KeyDown"/>
                 <TextBlock Text="{l:T 'GB'}" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="6,0,0,0"/>

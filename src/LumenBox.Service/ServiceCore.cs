@@ -11,10 +11,14 @@ namespace LumenBox.Service;
 sealed partial class ServiceCore(Settings settings)
 {
     private readonly Operations _ops = new(settings);
+    private readonly SessionEngine _sessions = new(settings);
+    private readonly GamepadIsolator _gamepads = new(settings.StorageRoot);
     private readonly ResourceProbe _probe = new();
     private readonly AutoStartStore _auto = new(settings.StorageRoot);
     private PowerLifecycle? _power;
-    private PowerLifecycle Power => _power ??= new PowerLifecycle(settings, _ops, _auto);
+    private PowerLifecycle Power => _power ??= new PowerLifecycle(settings, _ops, _auto, _sessions);
+
+    private static bool IsSession(InstanceDef d) => d.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The PC is shutting down: cleanly shuts down every running user.</summary>
     public Task PreshutdownAsync() => Power.ShutdownAsync(null, "PC shutdown");
@@ -32,28 +36,38 @@ sealed partial class ServiceCore(Settings settings)
             catch (Exception ex) { Log.Error("Start with Windows: " + ex); }
         });
         bool first = true;
-        while (!ct.IsCancellationRequested)
+        try
         {
-            NamedPipeServerStream server;
-            try
+            while (!ct.IsCancellationRequested)
             {
-                // FirstPipeInstance: if another process already created a pipe with this name, it doesn't start (prevents impersonation).
-                var options = PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None);
-                server = NamedPipeServerStreamAcl.Create(Protocol.PipeName, PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, options, 4096, 4096, security);
-                first = false;
+                NamedPipeServerStream server;
+                try
+                {
+                    // FirstPipeInstance: if another process already created a pipe with this name, it doesn't start (prevents impersonation).
+                    var options = PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None);
+                    server = NamedPipeServerStreamAcl.Create(Protocol.PipeName, PipeDirection.InOut,
+                        NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, options, 4096, 4096, security);
+                    first = false;
+                }
+                catch (Exception ex) when (first)
+                {
+                    throw new InvalidOperationException($"I couldn't create the pipe '{Protocol.PipeName}' (is another LumenBox service running?): {ex.Message}", ex);
+                }
+                try { await server.WaitForConnectionAsync(ct); }
+                catch (OperationCanceledException) { await server.DisposeAsync(); break; }
+                _ = Task.Run(() => HandleAsync(server, ct));
             }
-            catch (Exception ex) when (first)
-            {
-                throw new InvalidOperationException($"I couldn't create the pipe '{Protocol.PipeName}' (is another LumenBox service running?): {ex.Message}", ex);
-            }
-            try { await server.WaitForConnectionAsync(ct); }
-            catch (OperationCanceledException) { await server.DisposeAsync(); break; }
-            _ = Task.Run(() => HandleAsync(server, ct));
+            Log.Info("Waiting for the actions in progress (max. 15 s)...");
+            await _ops.WaitAllAsync(TimeSpan.FromSeconds(15));
+            Log.Info("Service stopped.");
         }
-        Log.Info("Waiting for the actions in progress (max. 15 s)...");
-        await _ops.WaitAllAsync(TimeSpan.FromSeconds(15));
-        Log.Info("Service stopped.");
+        finally
+        {
+            _gamepads.ClearAutoPins();
+            _web?.StopForShutdown();
+            _probe.Dispose();
+            _monitor?.Dispose();
+        }
     }
 
     private PipeSecurity BuildPipeSecurity()
@@ -122,13 +136,88 @@ sealed partial class ServiceCore(Settings settings)
                 if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
                 if (def.Error is not null) return PipeResponse.Fail(def.Error);
                 var kind = req.Cmd switch { Commands.Start => OperationKinds.Start, Commands.Stop => OperationKinds.Stop, _ => OperationKinds.Restart };
-                var error = _ops.TryStart(name!, kind);
+                string? error;
+                if (IsSession(def))
+                {
+                    error = kind switch
+                    {
+                        OperationKinds.Start => _ops.TryStartNative(name!, kind, (log, ct) => _sessions.StartAsync(def, log, ct)),
+                        OperationKinds.Stop => _ops.TryStartNative(name!, kind, (log, ct) => _sessions.StopAsync(def, false, log, ct)),
+                        _ => _ops.TryStartNative(name!, kind, (log, ct) => _sessions.RestartAsync(def, log, ct)),
+                    };
+                }
+                else
+                {
+                    error = _ops.TryStart(name!, kind);
+                }
                 return error is null ? PipeResponse.Done($"Action '{Operations.Describe(kind)}' running.") : PipeResponse.Fail(error);
             }
             case Commands.Pair:
                 return await PairAsync(req);
             case Commands.Create:
                 return Create(req);
+            case Commands.TestCredentials:
+            {
+                var (ok, msg) = _sessions.TestCredentials(req.WindowsUser, req.WindowsPassword);
+                return ok ? PipeResponse.Done(msg) : PipeResponse.Fail(msg);
+            }
+            case Commands.Gamepads:
+            {
+                var list = await Task.Run(() => _gamepads.ListGamepads());
+                return PipeResponse.Done(JsonSerializer.Serialize(list, Protocol.Json));
+            }
+            case Commands.AssignGamepad:
+            {
+                var active = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in InstanceStore.LoadAll(settings.StorageRoot))
+                {
+                    if (d.Error is null && IsSession(d))
+                    {
+                        var st = SessionProbe.GetState(d.WindowsUser);
+                        if (st.State == VmStates.Running && st.SessionId is int sid && sid > 0) active[d.Name] = sid;
+                    }
+                }
+                var (ok, msg) = await Task.Run(() => _gamepads.Assign(req.GamepadId, req.GamepadTarget, active));
+                return ok ? PipeResponse.Done(msg) : PipeResponse.Fail(msg);
+            }
+            case Commands.SetDisplay:
+            {
+                var name = req.Name?.Trim().ToLowerInvariant();
+                if (!InstanceStore.IsValidName(name)) return PipeResponse.Fail("Invalid user name.");
+                var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
+                if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
+                if (!IsSession(def)) return PipeResponse.Fail("Resolution settings are only needed for Windows user sessions.");
+                int w = req.Width ?? 0, h = req.Height ?? 0;
+                if (w is < 800 or > 7680 || h is < 600 or > 4320) return PipeResponse.Fail("Invalid resolution.");
+                if (w == (def.SessionWidth ?? 1920) && h == (def.SessionHeight ?? 1080))
+                    return PipeResponse.Fail($"'{name}' already uses {w}x{h}.");
+                var err = _ops.TryStartNative(name!, OperationKinds.Display, (log, ct) => _sessions.SetDisplayAsync(def, w, h, log, ct));
+                return err is null ? PipeResponse.Done($"Changing resolution of '{name}' to {w}x{h}.") : PipeResponse.Fail(err);
+            }
+            case Commands.Clients:
+            case Commands.UnpairClient:
+            {
+                var name = req.Name?.Trim().ToLowerInvariant();
+                if (!InstanceStore.IsValidName(name)) return PipeResponse.Fail("Invalid user name.");
+                var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
+                if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
+                if (def.Error is not null) return PipeResponse.Fail(def.Error);
+                var ip = IsSession(def) ? "127.0.0.1" : def.Ip;
+                if (string.IsNullOrEmpty(ip) || def.Port is not int port) return PipeResponse.Fail("No Sunshine address available.");
+                var login = InstanceStore.ReadSunshineLogin(settings.StorageRoot, name!);
+                if (login is null) return PipeResponse.Fail("Could not read Sunshine credentials.");
+                if (!await NetProbe.TcpOpenAsync(ip, port, 800)) return PipeResponse.Fail($"'{name}' is off or Sunshine is not responding.");
+                using var api = new SunshineApi(ip, port, login);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                if (req.Cmd == Commands.Clients)
+                {
+                    var clients = await api.ListClientsAsync(cts.Token);
+                    return PipeResponse.Done(JsonSerializer.Serialize(clients, Protocol.Json));
+                }
+                if (string.IsNullOrWhiteSpace(req.ClientUuid)) return PipeResponse.Fail("Missing device UUID.");
+                bool ok = await api.UnpairByUuidAsync(req.ClientUuid.Trim(), cts.Token);
+                return ok ? PipeResponse.Done("Device unpaired from Sunshine.") : PipeResponse.Fail("Could not unpair that device.");
+            }
             case Commands.Move:
                 return Move(req);
             case Commands.Resize:
@@ -142,6 +231,7 @@ sealed partial class ServiceCore(Settings settings)
                 var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
                 if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
                 if (def.Error is not null) return PipeResponse.Fail(def.Error);
+                if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Freeing RAM is only available for light VMs.");
                 if (HcsProbe.GetState(def.VmId).State != VmStates.Running) return PipeResponse.Fail($"'{name}' is off: it uses no RAM.");
                 var error = _ops.TryStart(name!, OperationKinds.Optimize);
                 return error is null ? PipeResponse.Done($"Freeing the RAM of '{name}'.") : PipeResponse.Fail(error);
@@ -155,6 +245,7 @@ sealed partial class ServiceCore(Settings settings)
                 var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
                 if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
                 if (def.Error is not null) return PipeResponse.Fail(def.Error);
+                if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Changing RAM and CPUs is only available for light VMs.");
                 int mem = req.MemoryGB ?? 0, cpu = req.Cpu ?? 0;
                 if (mem is < MinMemoryGB or > MaxMemoryGB) return PipeResponse.Fail($"RAM has to be between {MinMemoryGB} and {MaxMemoryGB} GB.");
                 var maxCpu = Math.Min(MaxCpu, Environment.ProcessorCount);
@@ -167,8 +258,11 @@ sealed partial class ServiceCore(Settings settings)
             {
                 var name = req.Name?.Trim().ToLowerInvariant();
                 if (!InstanceStore.IsValidName(name)) return PipeResponse.Fail("Invalid user name.");
-                if (!InstanceStore.LoadAll(settings.StorageRoot).Any(d => d.Name == name)) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
-                var error = _ops.TryStart(name!, OperationKinds.Delete);
+                var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
+                if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
+                var error = IsSession(def)
+                    ? _ops.TryStartNative(name!, OperationKinds.Delete, (log, ct) => _sessions.DeleteAsync(def, log, ct))
+                    : _ops.TryStart(name!, OperationKinds.Delete);
                 if (error is null)
                 {
                     TrySetAutoStart(name!, false);
@@ -184,7 +278,7 @@ sealed partial class ServiceCore(Settings settings)
                 var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
                 if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
                 if (req.Enabled is not bool on) return PipeResponse.Fail("Missing whether to turn it on or not.");
-                if (on && !def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Start with Windows is only available for light VMs.");
+                if (on && !def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase) && !IsSession(def)) return PipeResponse.Fail("Start with Windows is only available for light VMs and user sessions.");
                 try { _auto.Set(name!, on); }
                 catch (Exception ex) { return PipeResponse.Fail("I couldn't save the change: " + ex.Message); }
                 Log.Info($"'{name}' {(on ? "will start" : "will no longer start")} with Windows.");
@@ -210,6 +304,8 @@ sealed partial class ServiceCore(Settings settings)
                 }
                 try { _auto.SetDisplayName(name!, value); }
                 catch (Exception ex) { return PipeResponse.Fail("I couldn't save the name: " + ex.Message); }
+                var renamedDef = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
+                if (renamedDef is not null && IsSession(renamedDef)) _sessions.SyncSunshineName(name!, value);
                 Log.Info(value is null ? $"'{name}' is shown with its internal name again." : $"'{name}' is now called “{value}”.");
                 return PipeResponse.Done(value is null ? $"It is called “{name}” again." : $"It is now called “{value}”.");
             }
@@ -427,7 +523,7 @@ sealed partial class ServiceCore(Settings settings)
         return key;
     }
 
-    /// <summary>Rescue mode through WinRM: launches the action separately (without hiding the card's) and waits for its result.</summary>
+    /// <summary>Rescue mode through WinRM (light VMs), or native Sunshine restart (Kick) for Session users.</summary>
     private async Task<PipeResponse> RescueAsync(PipeRequest req)
     {
         var name = req.Name?.Trim().ToLowerInvariant();
@@ -435,9 +531,24 @@ sealed partial class ServiceCore(Settings settings)
         var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
         if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
         if (def.Error is not null) return PipeResponse.Fail(def.Error);
-        if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Rescue mode is only available for light VMs.");
         var action = RescueActions.All.FirstOrDefault(a => a.Equals(req.Action, StringComparison.OrdinalIgnoreCase));
         if (action is null) return PipeResponse.Fail("Unknown rescue action.");
+
+        if (IsSession(def))
+        {
+            if (action != RescueActions.Sunshine)
+                return PipeResponse.Fail("Rescue mode is only available for light VMs.");
+            if (SessionProbe.GetState(def.WindowsUser).State != VmStates.Running)
+                return PipeResponse.Fail($"'{name}' is off.");
+            var sErr = _ops.TryStartNative(name!, OperationKinds.Rescue, (log, ct) => _sessions.RestartSunshineAsync(def, log, ct), out var sTask);
+            if (sErr is not null) return PipeResponse.Fail(sErr);
+            var sDone = await Task.WhenAny(sTask!, Task.Delay(TimeSpan.FromSeconds(30)));
+            if (sDone != sTask) return PipeResponse.Fail("Sunshine did not restart within 30 s.");
+            var sr = await sTask!;
+            return sr.Ok ? PipeResponse.Done(sr.Message) : PipeResponse.Fail(sr.Message);
+        }
+
+        if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Rescue mode is only available for light VMs.");
         if (action == RescueActions.Kill && req.ProcessId is not (> 4)) return PipeResponse.Fail("Missing the process to close.");
         if (HcsProbe.GetState(def.VmId).State != VmStates.Running) return PipeResponse.Fail($"'{name}' is off.");
         if (action == RescueActions.SyncKey) RescueKeyFor(name!);   // it must exist before copying it
@@ -498,6 +609,7 @@ sealed partial class ServiceCore(Settings settings)
         var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
         if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
         if (def.Error is not null) return PipeResponse.Fail(def.Error);
+        if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Enlarging the disk is only available for light VMs.");
         if (req.DiskGB is not int gb || gb is < MinDiskGB or > MaxDiskGB) return PipeResponse.Fail($"The disk has to be between {MinDiskGB} and {MaxDiskGB} GB.");
         var current = ReadDiskCache(name!)?.SizeGB ?? def.DiskGB;
         if (current is double cur && gb <= Math.Round(cur)) return PipeResponse.Fail($"It can only be enlarged: it has {cur:0} GB now.");
@@ -515,30 +627,51 @@ sealed partial class ServiceCore(Settings settings)
         var def = all.FirstOrDefault(d => d.Name == name);
         if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
         if (def.Error is not null) return PipeResponse.Fail(def.Error);
-        if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)) return PipeResponse.Fail("Changing the port is only available for light VMs.");
+        if (!def.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase) && !IsSession(def)) return PipeResponse.Fail("Changing the port is only available for light VMs and user sessions.");
         // It uses from base port -5 to +21, and base + 21 must stay below the range Hyper-V reserves (49152).
         if (req.Port is not int port || port is < MinPort or > MaxPort) return PipeResponse.Fail($"The port has to be between {MinPort} and {MaxPort}.");
         if (port == def.Port) return PipeResponse.Fail($"'{name}' already uses port {port}.");
         if (all.FirstOrDefault(d => d.Name != name && d.Port is int p && Math.Abs(p - port) < 30) is { } other)
             return PipeResponse.Fail($"Clashes with the ports of '{other.Name}' ({other.Port}): leave a gap of at least 30.");
         if (Math.Abs(port - 47989) < 30) return PipeResponse.Fail("Clashes with the PC's own Sunshine (47989): leave a gap of at least 30.");
-        var error = _ops.TryStart(name!, OperationKinds.Port, ["-Port", port.ToString()]);
+        if (_web?.Info() is { Enabled: true } wp && Math.Abs(port - wp.Port) < 30)
+            return PipeResponse.Fail($"Clashes with the web panel port ({wp.Port}): leave a gap of at least 30.");
+        var error = IsSession(def)
+            ? _ops.TryStartNative(name!, OperationKinds.Port, (log, ct) => _sessions.SetPortAsync(def, port, log, ct))
+            : _ops.TryStart(name!, OperationKinds.Port, ["-Port", port.ToString()]);
         return error is null ? PipeResponse.Done($"Changing the port of '{name}' to {port}.") : PipeResponse.Fail(error);
     }
 
     private PipeResponse Create(PipeRequest req)
     {
-        if (_ops.GetRunning(SetupKey) is not null) return PipeResponse.Fail("Wait for the PC setup to finish.");
-        if (!File.Exists(Path.Combine(settings.StorageRoot, "zygote", "zygote.json")))
-            return PipeResponse.Fail("The PC has to be set up first (create the Windows base image from the ISO).");
         var name = req.Name?.Trim().ToLowerInvariant();
         if (!InstanceStore.IsValidName(name))
             return PipeResponse.Fail("The name has to start with a letter and contain only lowercase letters, numbers or hyphens (2 to 11 characters).");
+        if (InstanceStore.LoadAll(settings.StorageRoot).Any(d => d.Name == name) || Directory.Exists(Path.Combine(settings.StorageRoot, "instances", name!)))
+            return PipeResponse.Fail($"A user called '{name}' already exists.");
+
+        // Concurrent Windows user session (DuoStream-style): does not require Hyper-V or the Zygote base image.
+        if (string.Equals(req.Backend, Backends.Session, StringComparison.OrdinalIgnoreCase))
+        {
+            var winUser = req.WindowsUser;
+            var winPass = req.WindowsPassword;
+            var targetWinUser = string.IsNullOrWhiteSpace(winUser) ? name! : winUser.Trim();
+            if (InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => IsSession(d)
+                && string.Equals(d.WindowsUser, targetWinUser, StringComparison.OrdinalIgnoreCase)) is { } dup)
+                return PipeResponse.Fail($"Windows user '{targetWinUser}' is already linked to session user '{dup.Name}'.");
+            int? webPort = _web?.Info() is { Enabled: true } wp ? wp.Port : null;
+            var err = _ops.TryStartNative(name!, OperationKinds.Create, (log, ct) => _sessions.CreateAsync(name!, winUser, winPass, log, ct, webPort));
+            if (err is null && _auto.Contains(name!)) TrySetAutoStart(name!, false);
+            if (err is null) try { _auto.SetOnDemand(name!, null); } catch { }
+            return err is null ? PipeResponse.Done($"Creating session user '{name}'.") : PipeResponse.Fail(err);
+        }
+
+        if (_ops.GetRunning(SetupKey) is not null) return PipeResponse.Fail("Wait for the PC setup to finish.");
+        if (!File.Exists(Path.Combine(settings.StorageRoot, "zygote", "zygote.json")))
+            return PipeResponse.Fail("The PC has to be set up first (create the Windows base image from the ISO).");
         int mem = req.MemoryGB ?? 8, cpu = req.Cpu ?? 4;
         if (mem is < MinMemoryGB or > MaxMemoryGB) return PipeResponse.Fail($"RAM has to be between {MinMemoryGB} and {MaxMemoryGB} GB.");
         if (cpu is < MinCpu or > MaxCpu) return PipeResponse.Fail($"CPUs have to be between {MinCpu} and {MaxCpu}.");
-        if (InstanceStore.LoadAll(settings.StorageRoot).Any(d => d.Name == name) || Directory.Exists(Path.Combine(settings.StorageRoot, "instances", name!)))
-            return PipeResponse.Fail($"A user called '{name}' already exists.");
         // A copy (of a template, another user or a backup) keeps the RAM, CPUs and disk of what it comes from.
         var (fromArgs, fromEnv, fromError, from) = CreateSource(req);
         if (fromError is not null) return PipeResponse.Fail(fromError);
@@ -589,7 +722,9 @@ sealed partial class ServiceCore(Settings settings)
         }
         await _ops.CancelAsync(name! + "|" + OperationKinds.Pair, TimeSpan.FromSeconds(5));
         await _ops.CancelAsync(name! + "|" + OperationKinds.Rescue, TimeSpan.FromSeconds(5));
-        var error = _ops.TryStart(name!, OperationKinds.Kill);
+        var error = IsSession(def)
+            ? _ops.TryStartNative(name!, OperationKinds.Kill, (log, ct) => _sessions.StopAsync(def, true, log, ct))
+            : _ops.TryStart(name!, OperationKinds.Kill);
         return error is null ? PipeResponse.Done($"Forcing the shutdown of '{name}'.") : PipeResponse.Fail(error);
     }
 
@@ -607,7 +742,10 @@ sealed partial class ServiceCore(Settings settings)
         if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
         if (def.Error is not null) return PipeResponse.Fail(def.Error);
 
-        var error = _ops.TryStart(name!, OperationKinds.Pair, ["-Pin", pin, "-ClientName", client], out var task);
+        Task<OperationResult>? task;
+        var error = IsSession(def)
+            ? _ops.TryStartNative(name!, OperationKinds.Pair, (_, ct) => _sessions.PairAsync(def, pin, client, ct), out task)
+            : _ops.TryStart(name!, OperationKinds.Pair, ["-Pin", pin, "-ClientName", client], out task);
         if (error is not null) return PipeResponse.Fail(error);
         var done = await Task.WhenAny(task!, Task.Delay(TimeSpan.FromSeconds(75)));
         if (done != task) return PipeResponse.Fail("Sunshine is slow to respond; the result will show on the card.");
@@ -618,18 +756,22 @@ sealed partial class ServiceCore(Settings settings)
     private async Task<ListResult> BuildListAsync()
     {
         var defs = InstanceStore.LoadAll(settings.StorageRoot);
-        var tasks = defs.Select(BuildStatusAsync).ToArray();
+        var displayNames = _auto.DisplayNames();
+        var tasks = defs.Select(d => BuildStatusAsync(d, displayNames)).ToArray();
         var list = (await Task.WhenAll(tasks)).ToList();
         var auto = _auto.Load().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var onDemand = _auto.OnDemand();
         foreach (var s in list) if (defs.FirstOrDefault(d => d.Name == s.Name) is { Error: null } d) FillFeatures(s, d, onDemand);
         foreach (var s in list) s.AutoStart = auto.Contains(s.Name);
 
-        // CPU and GPU of the running ones, all in one sample.
+        // CPU and GPU of the running ones (both HCS VMs and Session users) in a single PDH collection pass.
         var running = defs.Where(d => d.Error is null && d.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)
                                       && list.First(s => s.Name == d.Name).State == VmStates.Running)
                           .ToDictionary(d => d.Name, d => d.VmId, StringComparer.OrdinalIgnoreCase);
-        var samples = await Task.Run(() => _probe.Measure(running));
+        var runningSessions = list.Where(s => s.Error is null && s.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase)
+                                              && s.State == VmStates.Running && s.SessionId is int sid && sid > 0)
+                                  .ToDictionary(s => s.Name, s => s.SessionId!.Value, StringComparer.OrdinalIgnoreCase);
+        var samples = await Task.Run(() => _probe.MeasureAll(running, runningSessions));
         foreach (var s in list)
             if (samples.TryGetValue(s.Name, out var x)) { s.CpuPercent = x.CpuPercent; s.GpuPercent = x.GpuPercent; s.GpuMemMB = x.GpuMemMB; }
             else if (s.State == VmStates.Off) { s.CpuPercent = 0; s.GpuPercent = 0; s.GpuMemMB = 0; }
@@ -638,18 +780,20 @@ sealed partial class ServiceCore(Settings settings)
         // The ones being created (no instance.json yet) or deleted (already without it) also show, with their action in progress.
         foreach (var (name, op) in _ops.AllRunning)
             if (!name.Contains('|') && !name.StartsWith('@') && known.Add(name))   // "name|pair" and "name|rescue" are separate from their user
-                list.Add(new InstanceStatus { Name = name, Backend = "Hcs", State = VmStates.Off, Sunshine = SunshineStates.NotApplicable, Operation = op, Placeholder = true });
+                list.Add(new InstanceStatus { Name = name, Backend = _ops.GetBackend(name), State = VmStates.Off, Sunshine = SunshineStates.NotApplicable, Operation = op, Placeholder = true });
         // And the ones that failed to be created, for a while, so the error shows.
         foreach (var (name, r) in _ops.RecentFailedCreates(TimeSpan.FromMinutes(30)))
             if (known.Add(name))
-                list.Add(new InstanceStatus { Name = name, Backend = "Hcs", State = VmStates.Unknown, Sunshine = SunshineStates.NotApplicable, LastResult = r, Placeholder = true,
+                list.Add(new InstanceStatus { Name = name, Backend = _ops.GetBackend(name), State = VmStates.Unknown, Sunshine = SunshineStates.NotApplicable, LastResult = r, Placeholder = true,
                                               Error = "It couldn't be created (what was created was undone)." });
         list.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         var result = new ListResult { TimeUtc = DateTime.UtcNow, HostAddresses = NetProbe.HostLanAddresses(), Instances = list, HostCpuCount = Environment.ProcessorCount,
                                   BaseImageReady = File.Exists(Path.Combine(settings.StorageRoot, "zygote", "zygote.json")),
                                   Setup = _ops.GetRunning(SetupKey), SetupLastResult = _ops.GetLast(SetupKey), StorageRoot = settings.StorageRoot,
                                   WarpConfigured = File.Exists(WarpConfig.FilePath(settings.StorageRoot)) || Broker.Url(settings.StorageRoot) is not null,
-                                  WarpBroker = WarpConfig.UsesBrokerQuick(settings.StorageRoot) };
+                                  WarpBroker = WarpConfig.UsesBrokerQuick(settings.StorageRoot),
+                                  LocalUsers = SessionProbe.ListLocalUsers(),
+                                  SessionCapabilities = _sessions.GetCapabilities() };
         try
         {
             var root = Path.GetPathRoot(Path.GetFullPath(settings.StorageRoot))!;
@@ -802,14 +946,14 @@ sealed partial class ServiceCore(Settings settings)
         return parts.ToArray();
     }
 
-    private async Task<InstanceStatus> BuildStatusAsync(InstanceDef d)
+    private async Task<InstanceStatus> BuildStatusAsync(InstanceDef d, Dictionary<string, string> displayNames)
     {
         var s = new InstanceStatus
         {
             Name = d.Name,
-            DisplayName = _auto.DisplayNames().GetValueOrDefault(d.Name),
+            DisplayName = displayNames.GetValueOrDefault(d.Name),
             Backend = d.Backend,
-            Ip = d.Ip,
+            Ip = d.Ip ?? (IsSession(d) ? "127.0.0.1" : null),
             Port = d.Port,
             MemoryGB = d.MemoryGB,
             Error = d.Error,
@@ -822,18 +966,21 @@ sealed partial class ServiceCore(Settings settings)
         s.Cpu = d.Cpu;
         s.Outdated = Outdated(d);
         s.WarpIp = d.WarpIp;
-        s.Invites = InviteStore.Load(settings.StorageRoot, d.Name).Select(i => i.ToInfo()).ToList();
-        var cache = ReadDiskCache(d.Name);
-        s.DiskSizeGB = cache?.SizeGB ?? d.DiskGB;
-        s.DiskFreeGB = cache?.FreeGB;
-        s.DiskReadUtc = cache?.TimeUtc;
-        s.Drive = InstanceDrive(d.Name);
-        try
+        if (!IsSession(d))
         {
-            var vhd = new FileInfo(Path.Combine(settings.StorageRoot, "instances", d.Name, "disk.vhdx"));
-            if (vhd.Exists) s.DiskFileGB = Math.Round(vhd.Length / 1073741824.0, 1);
+            s.Invites = InviteStore.Load(settings.StorageRoot, d.Name).Select(i => i.ToInfo()).ToList();
+            var cache = ReadDiskCache(d.Name);
+            s.DiskSizeGB = cache?.SizeGB ?? d.DiskGB;
+            s.DiskFreeGB = cache?.FreeGB;
+            s.DiskReadUtc = cache?.TimeUtc;
+            s.Drive = InstanceDrive(d.Name);
+            try
+            {
+                var vhd = new FileInfo(Path.Combine(settings.StorageRoot, "instances", d.Name, "disk.vhdx"));
+                if (vhd.Exists) s.DiskFileGB = Math.Round(vhd.Length / 1073741824.0, 1);
+            }
+            catch { }
         }
-        catch { }
 
         if (d.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase))
         {
@@ -844,6 +991,17 @@ sealed partial class ServiceCore(Settings settings)
             // Off and without a process: it takes nothing. Running without a visible process: unknown.
             s.RamUsedMB = ram ?? (st.State == VmStates.Off ? 0 : null);
         }
+        else if (IsSession(d))
+        {
+            s.WindowsUser = d.WindowsUser;
+            s.SessionWidth = d.SessionWidth ?? 1920;
+            s.SessionHeight = d.SessionHeight ?? 1080;
+            var st = await Task.Run(() => SessionProbe.GetState(d.WindowsUser));
+            s.State = st.State;
+            s.StateDetail = st.Detail;
+            s.SessionId = st.SessionId;
+            s.RamUsedMB = st.SessionId is int sid && sid > 0 ? await Task.Run(() => SessionProbe.GetSessionRamMB(sid)) : (st.State == VmStates.Off ? 0 : null);
+        }
         else
         {
             s.State = VmStates.Unknown;
@@ -851,8 +1009,8 @@ sealed partial class ServiceCore(Settings settings)
         }
 
         if (s.State == VmStates.Off) s.Sunshine = SunshineStates.NotApplicable;
-        else if (d.Ip is not null && d.Port is int p2)
-            s.Sunshine = await NetProbe.TcpOpenAsync(d.Ip, p2, 600) ? SunshineStates.Listening : SunshineStates.NotResponding;
+        else if (s.Ip is not null && d.Port is int p2)
+            s.Sunshine = await NetProbe.TcpOpenAsync(s.Ip, p2, 600) ? SunshineStates.Listening : SunshineStates.NotResponding;
         else s.Sunshine = SunshineStates.Unknown;
         return s;
     }

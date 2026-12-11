@@ -31,6 +31,8 @@ const EMPTY_DAYS = 7;            // a group with no devices is deleted after 7 d
 const PLACEHOLDER = '192.0.2.1'; // TEST-NET: the traffic of an empty group needs some IP
 const MAX_BANNED = 60;            // removed invitations remembered per group (so their program can't get back in)
 const MAX_OTHER_FIXES = 10;       // other groups cleaned up on each join (the free plan allows 50 subrequests)
+const MAX_PRUNE = 15;             // max expired empty groups deleted per createGroup (stays within subrequest budget)
+const MAX_REG_PAGES = 25;         // max /devices/registrations pages fetched per join (stays within subrequest budget)
 const TAG_RE = /^(vm|inv):[a-z0-9_-]{1,32}$/;   // who each IP of the group is (the rule description keeps m: {ip: tag})
 export default {
   async fetch(request, env) {
@@ -68,14 +70,20 @@ async function createGroup(request, env) {
     const { success } = await env.RL.limit({ key: ip });
     if (!success) throw new HttpError(429, 'Too many requests. Try again in a minute.');
   }
-  const rules = await groupRules(env);
+  const allRules = (await cf(env, 'GET', '/gateway/rules')) || [];
+  const rules = parseGroupRules(allRules);
   await pruneEmpty(env, rules);
   if (rules.filter(r => !r._deleted).length >= MAX_GROUPS) throw new HttpError(503, 'The broker is full.');
 
   const groupId = randomHex(8);
   const secret = randomHex(24);
   const meta = { v: VERSION, h: await sha256(secret), c: new Date().toISOString() };
-  const precedence = 10000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 800000);   // above "isolate" (900000)
+  const usedPrecedences = new Set(allRules.filter(r => !r._deleted).map(r => r.precedence));
+  let precedence = 10000;
+  for (let i = 0; i < 50; i++) {
+    const candidate = 10000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 800000);   // above "isolate" (900000)
+    if (!usedPrecedences.has(candidate)) { precedence = candidate; break; }
+  }
   await cf(env, 'POST', '/gateway/rules', ruleBody(groupId, meta, [], precedence));
   return json({
     ok: true, groupId, groupSecret: secret,
@@ -87,7 +95,7 @@ async function join(env, b) {
   const ip = warpIp(b.ip);
   const deviceId = str(b.deviceId, 64, /^[0-9a-fA-F-]{8,64}$/, 'deviceId');
   const tag = b.tag === undefined ? null : str(b.tag, 40, TAG_RE, 'tag');
-  const { rule, meta: gmeta } = await openGroup(env, b);
+  const { rule, meta: gmeta, rules: all } = await openGroup(env, b);
   if (tag && (gmeta.b || []).includes(tag)) throw new HttpError(410, 'The owner of this PC has removed your access.');
 
   // The IP must belong to that device (active registration in the organization).
@@ -97,18 +105,17 @@ async function join(env, b) {
 
   // An IP can be in several groups (a friend who plays with two owners): isolation still holds, because each rule
   // requires source and destination inside the same group. What does get cleaned up are the IPs of registrations no longer active,
-  // so an IP reassigned to another device doesn't inherit other people's groups.
-  const active = await activeIps(env);
+  // so an IP reassigned to another device doesn't inherit other people's groups (only when full pagination completed).
+  const { set: active, complete: activeComplete } = await activeIps(env);
   active.add(ip);
   let others = 0;
   // Own group first; then at most MAX_OTHER_FIXES other groups (Worker subrequest limit).
-  const all = await groupRules(env);
   all.sort((a, b) => (a.id === rule.id ? -1 : b.id === rule.id ? 1 : 0));
   for (const r of all) {
     if (!r._meta) continue;
     const own = r.id === rule.id;
     const cur = parseIps(r.traffic);
-    let next = cur.filter(x => active.has(x));
+    let next = activeComplete ? cur.filter(x => active.has(x)) : [...cur];
     const meta = { ...r._meta, m: { ...(r._meta.m || {}) } };
     if (own) {
       // A tag is a device: if it joins with another IP (WARP reinstalled, new IP), the old one leaves.
@@ -185,10 +192,11 @@ async function uploadExe(request, env) {
   await openGroup(env, { groupId: request.headers.get('X-Group') || '', groupSecret: request.headers.get('X-Secret') || '' });
   const hash = str(request.headers.get('X-Sha256') || '', 64, /^[0-9a-f]{64}$/, 'sha256');
   checkExeAllowed(env, hash);
-  const len = +(request.headers.get('Content-Length') || 0);
-  if (len > EXE_MAX) throw new HttpError(413, 'File too large.');
+  const len = Number(request.headers.get('Content-Length') || 0);
+  if (!Number.isFinite(len) || len < 0 || len > EXE_MAX) throw new HttpError(413, 'File too large.');
   const data = new Uint8Array(await request.arrayBuffer());
-  if (data.length > EXE_MAX || data.length < 1024) throw new HttpError(400, 'Invalid file.');
+  if (data.length > EXE_MAX) throw new HttpError(413, 'File too large.');
+  if (data.length < 1024) throw new HttpError(400, 'Invalid file.');
   if (data[0] !== 0x4d || data[1] !== 0x5a) throw new HttpError(400, 'It is not a program.');
   const real = await sha256Bytes(data);
   if (real !== hash) throw new HttpError(400, 'The SHA-256 does not match.');
@@ -202,7 +210,7 @@ async function createLink(env, b) {
   await openGroup(env, b);
   const tag = str(b.tag, 40, /^inv:[a-z0-9_-]{1,32}$/, 'tag');
   const invite = str(b.invite, 3000, /^[\s\S]*#LUMENBOX-INVITE-V1#[A-Za-z0-9+/=]+#END#[\s\S]*$/, 'invite');
-  const file = str(b.file, 120, /^[^\\/:*?"<>|\x00-\x1f]+\.lumenbox$/, 'file');
+  const file = str(b.file, 120, /^(?![.\s])[^\\/:*?"<>|\x00-\x1f\x7f]+\.lumenbox$/, 'file');
   const exe = str(b.exe, 64, /^[0-9a-f]{64}$/, 'exe');
   checkExeAllowed(env, exe);
   const text = (v, name) => str(v, 60, /^[^<>\x00-\x1f]{1,60}$/, name);
@@ -211,9 +219,12 @@ async function createLink(env, b) {
   const now = Date.now();
   if (!(expires > now + 60000)) throw new HttpError(400, 'The invitation has already expired.');
   const until = Math.min(expires, now + LINK_MAX_DAYS * 86400000);
-  if (!(await env.LINKS.get('exe:' + exe, { type: 'stream' }))) return json({ ok: false, needExe: true, error: 'Upload the program first.' }, 409);
+  const exeStream = await env.LINKS.get('exe:' + exe, { type: 'stream' });
+  if (!exeStream) return json({ ok: false, needExe: true, error: 'Upload the program first.' }, 409);
+  try { await exeStream.cancel(); } catch { }
   const id = randomHex(16);
-  const expiration = Math.floor(until / 1000);
+  // Cloudflare KV requires expiration to be at least 60 s in the future.
+  const expiration = Math.max(Math.floor(until / 1000), Math.floor(Date.now() / 1000) + 65);
   await env.LINKS.put('link:' + id, JSON.stringify({ invite, file, exe, friend, machine, owner, expires: new Date(until).toISOString() }), { expiration });
   // So "Remove access" can find it: one link per invitation.
   const idx = `tag:${b.groupId}:${tag}`;
@@ -263,7 +274,7 @@ h1{font-size:22px;margin:0 0 8px}.logo{width:36px;height:36px;border-radius:10px
 p{color:#8A93B2;margin:8px 0}ol{padding-left:20px;margin:14px 0}li{margin:6px 0}
 a.btn{display:inline-block;margin:12px 0;padding:12px 22px;border-radius:12px;background:linear-gradient(90deg,#1EE8FF,#9B4DFF);color:#fff;font-weight:600;text-decoration:none}
 small{color:#5A6384}</style></head><body><main><div class="logo"></div>`;
-  if (!rec) return new Response(head + `<h1>LumenBox</h1><p>${esc(T.gone0)}</p></main></body></html>`, { status: 404, headers: htmlHeaders() });
+  if (!rec || (rec.expires && Date.parse(rec.expires) <= Date.now())) return new Response(head + `<h1>LumenBox</h1><p>${esc(T.gone0)}</p></main></body></html>`, { status: 404, headers: htmlHeaders() });
   const date = new Date(rec.expires).toLocaleString(lang === 'zh' ? 'zh-CN' : lang, { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
   const v = { owner: rec.owner, machine: rec.machine, date };
   return new Response(head + `<h1>${fill(T.title, v)}</h1><p>${fill(T.lead, v)}</p><ol><li>${esc(T.step1)}</li><li>${esc(T.step2)}</li></ol>` +
@@ -272,14 +283,15 @@ small{color:#5A6384}</style></head><body><main><div class="logo"></div>`;
 }
 
 function htmlHeaders() {
-  return { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+  return { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" };
 }
 
 async function linkZip(env, id) {
   needLinks(env);
   const rec = await env.LINKS.get('link:' + id, { type: 'json' });
-  if (!rec) return new Response('This invitation no longer exists.', { status: 404 });
+  if (!rec || (rec.expires && Date.parse(rec.expires) <= Date.now())) return new Response('This invitation no longer exists.', { status: 404 });
+  checkExeAllowed(env, rec.exe);
   const { value: exe, metadata } = await env.LINKS.getWithMetadata('exe:' + rec.exe, { type: 'arrayBuffer' });
   if (!exe) return new Response('The program is missing on the broker.', { status: 500 });
   const inv = new TextEncoder().encode(rec.invite);
@@ -289,7 +301,7 @@ async function linkZip(env, id) {
   ]);
   const name = `LumenBox - ${rec.machine}.zip`.replace(/[^\w .()-]/g, '_');
   return new Response(zip, { headers: {
-    'Content-Type': 'application/zip', 'Cache-Control': 'no-store',
+    'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     'Content-Disposition': `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(`LumenBox - ${rec.machine}.zip`)}`,
   } });
 }
@@ -349,14 +361,14 @@ async function sha256Bytes(data) {
 async function openGroup(env, b) {
   const groupId = str(b.groupId, 16, /^[0-9a-f]{16}$/, 'groupId');
   const secret = str(b.groupSecret, 48, /^[0-9a-f]{48}$/, 'groupSecret');
-  const rule = (await groupRules(env)).find(r => r._gid === groupId);
+  const rules = await groupRules(env);
+  const rule = rules.find(r => r._gid === groupId);
   if (!rule || !rule._meta) throw new HttpError(404, 'That group no longer exists on the broker.');
   if (!timingSafeEqual(await sha256(secret), rule._meta.h)) throw new HttpError(403, 'Wrong group secret.');
-  return { rule, meta: rule._meta, ips: parseIps(rule.traffic) };
+  return { rule, meta: rule._meta, ips: parseIps(rule.traffic), rules };
 }
 
-async function groupRules(env) {
-  const all = await cf(env, 'GET', '/gateway/rules');
+function parseGroupRules(all) {
   return (all || []).filter(r => typeof r.name === 'string' && r.name.startsWith(RULE_PREFIX)).map(r => {
     r._gid = r.name.slice(RULE_PREFIX.length);
     try { r._meta = JSON.parse(r.description || ''); } catch { r._meta = null; }
@@ -364,27 +376,36 @@ async function groupRules(env) {
   });
 }
 
+async function groupRules(env) {
+  return parseGroupRules(await cf(env, 'GET', '/gateway/rules'));
+}
+
 // WARP IPs of every active registration in the organization.
+// Returns { set, complete }; callers must only evict inactive IPs when complete === true.
 async function activeIps(env) {
   const set = new Set();
   let cursor = '';
-  for (let page = 0; page < 200; page++) {   // the API gives at most 100 per page
+  let complete = false;
+  for (let page = 0; page < MAX_REG_PAGES; page++) {   // the API gives at most 100 per page
     const res = await cfRaw(env, 'GET', `/devices/registrations?per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
     for (const r of res.result || []) if (r.virtual_ipv4 && !r.revoked_at && !r.deleted_at) set.add(r.virtual_ipv4);
     cursor = res.result_info && res.result_info.cursor;
-    if (!cursor || !(res.result || []).length) break;
+    if (!cursor || !(res.result || []).length) { complete = true; break; }
   }
-  return set;
+  return { set, complete };
 }
 
 async function pruneEmpty(env, rules) {
   const limit = Date.now() - EMPTY_DAYS * 86400000;
+  let pruned = 0;
   for (const r of rules) {
+    if (pruned >= MAX_PRUNE) break;
     if (!r._meta || parseIps(r.traffic).length) continue;
     const created = Date.parse(r._meta.c || '');
     if (created && created < limit) {
       await cf(env, 'DELETE', `/gateway/rules/${r.id}`);
       r._deleted = true;
+      pruned++;
     }
   }
 }
@@ -408,7 +429,7 @@ function parseIps(traffic) {
   return m ? m[1].split(/\s+/).filter(x => x && x !== PLACEHOLDER) : [];
 }
 
-// ---------- utilidades ----------
+// ---------- utilities ----------
 
 async function cf(env, method, path, body) {
   return (await cfRaw(env, method, path, body)).result;
@@ -433,7 +454,7 @@ async function cfRaw(env, method, path, body) {
 function warpIp(v) {
   const s = str(v, 15, /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/, 'ip');
   const p = s.split('.').map(Number);
-  if (p[1] < 96 || p[1] > 111 || p[2] > 255 || p[3] > 255) throw new HttpError(400, 'The IP is not a WARP one (100.96.0.0/12).');
+  if (s !== p.join('.') || p[1] < 96 || p[1] > 111 || p[2] > 255 || p[3] > 255) throw new HttpError(400, 'The IP is not a WARP one (100.96.0.0/12).');
   return s;
 }
 
@@ -445,9 +466,12 @@ function str(v, max, re, name) {
 async function readBody(request) {
   if (request.method !== 'POST') return {};
   const text = await request.text();
-  if (text.length > 4096) throw new HttpError(413, 'Request too large.');
+  if (text.length > 8192) throw new HttpError(413, 'Request too large.');
   if (!text) return {};
-  try { return JSON.parse(text); } catch { throw new HttpError(400, 'Invalid JSON.'); }
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { throw new HttpError(400, 'Invalid JSON.'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'Invalid JSON.');
+  return parsed;
 }
 
 function randomHex(bytes) {

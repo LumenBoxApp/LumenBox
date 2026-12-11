@@ -31,7 +31,7 @@
             </DockPanel>
         </Border>
 
-        <!-- 1. Enlace -->
+        <!-- 1. Link -->
         <TextBlock Style="{StaticResource Label}" Text="{l:T '1 · PUBLIC LINK'}"/>
         <Border CornerRadius="12" Padding="14,11" Background="{StaticResource PanelHi}" Margin="0,6,0,4">
             <DockPanel>

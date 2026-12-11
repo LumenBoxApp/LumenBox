@@ -14,6 +14,10 @@ namespace LumenBox.App;
 public partial class MainWindow : Window
 {
     private static readonly CultureInfo Ui = L.Culture;
+    private static Color HexColor(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+    private static Brush FrozenBrush(string hex) { var b = new SolidColorBrush(HexColor(hex)); b.Freeze(); return b; }
+    private static readonly Color GreenC = HexColor("#2EF2B8"), AmberC = HexColor("#FFB547"), RedC = HexColor("#FF5C7A");
+    private static readonly Brush DotOffBrush = FrozenBrush("#5A6384"), DotGreenBrush = FrozenBrush("#2EF2B8"), DotAmberBrush = FrozenBrush("#FFB547"), DotRedBrush = FrozenBrush("#FF5C7A"), DotVioletBrush = FrozenBrush("#9B4DFF");
     private readonly ObservableCollection<InstanceCard> _cards = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private bool _refreshing;
@@ -24,14 +28,29 @@ public partial class MainWindow : Window
         Cards.ItemsSource = _cards;
         LangText.Text = L.Current.ToUpperInvariant();
         _timer.Tick += async (_, _) => await RefreshAsync();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.F5 ||
+                (e.Key == System.Windows.Input.Key.R && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control))
+            {
+                e.Handled = true;
+                _ = RefreshAsync();
+            }
+        };
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
         Loaded += async (_, _) => { await RefreshAsync(); _timer.Start(); };
         // Minimized, there is no need to ask as often.
         // (Hidden in the tray: every 15 s, to report soon whatever finishes.)
-        StateChanged += (_, _) => _timer.Interval = WindowState == WindowState.Minimized ? TimeSpan.FromSeconds(15) : TimeSpan.FromSeconds(3);
+        StateChanged += (_, _) =>
+        {
+            bool minimized = WindowState == WindowState.Minimized;
+            _timer.Interval = minimized ? TimeSpan.FromSeconds(15) : TimeSpan.FromSeconds(3);
+            if (minimized) _thumbTimer.Stop();
+            else if (IsVisible && !_thumbTimer.IsEnabled) _thumbTimer.Start();
+        };
         // Thumbnails: only with the window visible (minimized or hidden none are requested, so they cost nothing).
         _thumbTimer.Tick += async (_, _) => await RefreshThumbsAsync();
-        Loaded += (_, _) => _thumbTimer.Start();
+        Loaded += (_, _) => { if (IsVisible && WindowState != WindowState.Minimized) _thumbTimer.Start(); };
 
         // Tray: closing the window doesn't close the app (it reports results); "Exit" does.
         _tray = new Tray(ShowFromTray, ExitApp);
@@ -40,12 +59,13 @@ public partial class MainWindow : Window
         _updateTimer.Tick += async (_, _) => { _updateTimer.Interval = TimeSpan.FromHours(24); await CheckUpdateAsync(); };
         _updateTimer.Start();
         // When signing out or shutting down the PC it must not hide: that would block the shutdown.
-        Application.Current.SessionEnding += (_, _) => { _exiting = true; _tray.Dispose(); };
+        Application.Current.SessionEnding += (_, _) => { _exiting = true; StopTimers(); _tray.Dispose(); };
         Closing += (_, e) =>
         {
             if (_exiting) return;
             e.Cancel = true;
             Hide();
+            _thumbTimer.Stop();
             _timer.Interval = TimeSpan.FromSeconds(15);
             if (!_trayHintShown)
             {
@@ -94,15 +114,25 @@ public partial class MainWindow : Window
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         _timer.Interval = TimeSpan.FromSeconds(3);
+        if (!_thumbTimer.IsEnabled) _thumbTimer.Start();
         Activate();
         _ = RefreshAsync();
+    }
+
+    private void StopTimers()
+    {
+        _timer.Stop();
+        _thumbTimer.Stop();
+        _updateTimer.Stop();
     }
 
     private void ExitApp()
     {
         _exiting = true;
+        StopTimers();
         _tray.Dispose();
         foreach (var w in _rescue.Values.ToList()) w.Close();
+        foreach (var w in _friends.Values.ToList()) w.Close();
         Close();
         Application.Current.Shutdown();
     }
@@ -114,16 +144,18 @@ public partial class MainWindow : Window
     /// <summary>Reports in the tray the actions that just finished, if the window isn't in front.</summary>
     private void NotifyFinished(ListResult list)
     {
-        var results = new List<(string Name, OperationResult R)>();
-        foreach (var i in list.Instances) if (i.LastResult is { } lr) results.Add((i.Name, lr));
-        if (list.SetupLastResult is { } sr) results.Add((L.T("Set up the PC"), sr));
-        foreach (var (name, r) in results)
+        var results = new List<(string Key, string Label, OperationResult R)>();
+        foreach (var i in list.Instances)
+            if (i.LastResult is { } lr)
+                results.Add((i.Name, string.IsNullOrWhiteSpace(i.DisplayName) ? i.Name : i.DisplayName!, lr));
+        if (list.SetupLastResult is { } sr) results.Add(("@setup", L.T("Set up the PC"), sr));
+        foreach (var (key, label, r) in results)
         {
-            bool isNew = !_seenResults.TryGetValue(name, out var seen) || seen != r.FinishedUtc;
-            _seenResults[name] = r.FinishedUtc;
+            bool isNew = !_seenResults.TryGetValue(key, out var seen) || seen != r.FinishedUtc;
+            _seenResults[key] = r.FinishedUtc;
             if (!isNew || _firstApply || (IsVisible && IsActive && WindowState != WindowState.Minimized)) continue;
             if (DateTime.UtcNow - r.FinishedUtc > TimeSpan.FromMinutes(5)) continue;   // old (e.g. after restarting the service)
-            _tray.Notify($"{(r.Ok ? "✔" : "✖")} {name}", r.Message, error: !r.Ok);
+            _tray.Notify($"{(r.Ok ? "✔" : "✖")} {label}", r.Message, error: !r.Ok);
         }
         _firstApply = false;
         var on = list.Instances.Count(i => !i.Placeholder && i.State == VmStates.Running);
@@ -175,17 +207,29 @@ public partial class MainWindow : Window
 
     private bool _serviceBusy;
 
+    private sealed record LocalProbe(bool WebInstalled, bool WebRunning, string? ShareUrl, string? WebPanelUrl);
+
+    private static LocalProbe ProbeLocal()
+    {
+        bool installed = MoonlightWebLocal.Installed;
+        bool running = installed && MoonlightWebLocal.Running;
+        return new LocalProbe(installed, running, ShareTunnel.CurrentUrl(), WebPanelTunnel.CurrentUrl());
+    }
+
     private async Task RefreshAsync()
     {
-        if (_refreshing) return;
+        if (_refreshing || _exiting) return;
         _refreshing = true;
         try
         {
-            var svc = await Task.Run(ServiceControl.Query);
+            var svcTask = Task.Run(ServiceControl.Query);
+            var localTask = Task.Run(ProbeLocal);
+            var svc = await svcTask;
+            var local = await localTask;
             UpdateServiceButtons(svc);
             if (svc is ServiceState.Stopped or ServiceState.NotInstalled or ServiceState.Starting or ServiceState.Stopping)
             {
-                ClearCards();
+                ClearCards(local);
                 ShowService(svc == ServiceState.Starting, svc switch
                 {
                     ServiceState.Stopped => L.T("Stopped (users stay on)"),
@@ -197,19 +241,23 @@ public partial class MainWindow : Window
             }
             var r = await PipeClient.SendAsync(new PipeRequest(Commands.List), 6000);
             if (!r.Ok || r.List is null) { ShowService(false, L.T("Responded with an error: ") + (r.Error ?? L.T("no details"))); return; }
-            Apply(r.List);
+            Apply(r.List, local);
             ShowService(true, L.T("Running  ·  {0:HH:mm:ss}", DateTime.Now));
         }
         catch (ServiceUnavailableException ex)
         {
             // Without the service nothing is known: no made-up states are shown.
-            ClearCards();
+            ClearCards(await Task.Run(ProbeLocal));
+            ShowService(false, ex.Message);
+        }
+        catch (Exception ex)
+        {
             ShowService(false, ex.Message);
         }
         finally { _refreshing = false; }
     }
 
-    private void ClearCards()
+    private void ClearCards(LocalProbe? local = null)
     {
         _cards.Clear();
         EmptyBox.Visibility = Visibility.Collapsed;
@@ -218,7 +266,7 @@ public partial class MainWindow : Window
         StatRunning.Text = StatCpuSub.Text = StatGpuSub.Text = StatRamSub.Text = StatDiskSub.Text = " ";
         StatCpuBar.Value = StatGpuBar.Value = StatRamBar.Value = StatDiskBar.Value = 0;
         _lastList = null;
-        UpdateWeb(null);
+        UpdateWeb(local);
         NewUserButton.IsEnabled = false;
     }
 
@@ -229,10 +277,10 @@ public partial class MainWindow : Window
         SvcRestart.IsEnabled = !_serviceBusy && s == ServiceState.Running;
     }
 
-    private void Apply(ListResult list)
+    private void Apply(ListResult list, LocalProbe local)
     {
-        UpdateWeb(list);
-        UpdateWebPanelDot(list);
+        UpdateWeb(local);
+        UpdateWebPanelDot(list, local.WebPanelUrl);
         var names = list.Instances.Select(i => i.Name).ToHashSet();
         for (int i = _cards.Count - 1; i >= 0; i--)
             if (!names.Contains(_cards[i].Name)) _cards.RemoveAt(i);
@@ -245,7 +293,7 @@ public partial class MainWindow : Window
         UpdateSetup(list);
         NotifyFinished(list);
         EmptyBox.Visibility = _cards.Count == 0 && list.BaseImageReady ? Visibility.Visible : Visibility.Collapsed;
-        NewUserButton.IsEnabled = list.BaseImageReady && list.Setup is null;
+        NewUserButton.IsEnabled = list.Setup is null;
         _lastList = list;
         Drives = list.Drives;
 
@@ -290,36 +338,51 @@ public partial class MainWindow : Window
         }
         StatRamSub.Text = hostRamGB > 0 ? L.T("of {0:0} GB on the PC", hostRamGB) : " ";
 
-        // Disk: used space of all the C: drives against their size, and the free space on the PC's disk.
-        var withSize = real.Where(i => i.DiskSizeGB is not null).ToList();
+        // Disk: used space of virtual C: drives (HCS VMs only — Session users share the PC's drives directly).
+        var vms = real.Where(i => i.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase)).ToList();
+        var withSize = vms.Where(i => i.DiskSizeGB is not null).ToList();
         var withUse = withSize.Where(i => i.DiskFreeGB is not null).ToList();
-        if (withUse.Count == 0)
+        if (vms.Count == 0 && list.StorageFreeGB is double hostFree && list.StorageTotalGB is double hostTotal && hostTotal > 0)
         {
-            StatDisk.Text = withSize.Count > 0 ? $"{withSize.Sum(i => i.DiskSizeGB ?? 0):0} GB" : L.T("unknown");
+            var hostUsed = Math.Max(0, hostTotal - hostFree);
+            StatDisk.Text = L.T("{0} GB free", hostFree.ToString("0", Ui));
+            StatDiskBar.Value = Math.Clamp(hostUsed / hostTotal, 0, 1);
+        }
+        else if (withUse.Count == 0)
+        {
+            StatDisk.Text = withSize.Count > 0 ? L.T("{0} GB", withSize.Sum(i => i.DiskSizeGB ?? 0).ToString("0", Ui)) : L.T("unknown");
             StatDiskBar.Value = 0;
         }
         else
         {
             var used = withUse.Sum(i => Math.Max(0, (i.DiskSizeGB ?? 0) - (i.DiskFreeGB ?? 0)));
             var size = withUse.Sum(i => i.DiskSizeGB ?? 0);
-            StatDisk.Text = L.T("{0} / {1} GB", used.ToString("0", Ui), size.ToString("0", Ui)) + (withUse.Count < real.Count ? " +?" : "");
+            StatDisk.Text = L.T("{0} / {1} GB", used.ToString("0", Ui), size.ToString("0", Ui)) + (withUse.Count < vms.Count ? " +?" : "");
             StatDiskBar.Value = size > 0 ? Math.Clamp(used / size, 0, 1) : 0;
         }
-        var onHost = real.Where(i => i.DiskFileGB is not null).Sum(i => i.DiskFileGB ?? 0) + (list.ZygoteFileGB ?? 0);
-        StatDiskSub.Text = list.StorageFreeGB is double free
-            ? L.T("use {0} GB · {1} {2} free", onHost.ToString("0", Ui), list.StorageDrive, free.ToString("0", Ui))
-            : L.T("take {0} GB on the PC", onHost.ToString("0", Ui));
-        var diskTip = L.T("Used and size of all users’ C: drives (read while each one is on).\n") +
-                      L.T("On the PC they take {0} GB: their disks {1} GB + the shared base (Zygote) {2} GB.", onHost.ToString("0.0", Ui), (onHost - (list.ZygoteFileGB ?? 0)).ToString("0.0", Ui), (list.ZygoteFileGB ?? 0).ToString("0.0", Ui));
-        if (list.StorageFreeGB is double f2 && list.StorageTotalGB is double t2)
-            diskTip += L.T("\n{0} has {1} GB free of {2} GB.", list.StorageDrive, f2.ToString("0.0", Ui), t2.ToString("0", Ui));
-        // Other drives with users: their free space too.
-        foreach (var d in list.Drives.Where(d => !d.IsDataDrive && real.Any(i => i.Drive == d.Letter)))
+        var onHost = vms.Where(i => i.DiskFileGB is not null).Sum(i => i.DiskFileGB ?? 0) + (list.ZygoteFileGB ?? 0);
+        if (vms.Count == 0 && list.StorageFreeGB is double freeOnly && list.StorageTotalGB is double totOnly)
         {
-            StatDiskSub.Text += L.T(" · {0} {1} free", d.Letter, d.FreeGB.ToString("0", Ui));
-            diskTip += L.T("\n{0} has {1} GB free of {2} GB.", d.Letter, d.FreeGB.ToString("0.0", Ui), d.TotalGB.ToString("0", Ui));
+            StatDiskSub.Text = L.T("{0} · {1} GB total", list.StorageDrive ?? "", totOnly.ToString("0", Ui));
+            StatDiskSub.ToolTip = StatDisk.ToolTip = L.T("{0} has {1} GB free of {2} GB.", list.StorageDrive ?? "", freeOnly.ToString("0.0", Ui), totOnly.ToString("0", Ui));
         }
-        StatDiskSub.ToolTip = StatDisk.ToolTip = diskTip;
+        else
+        {
+            StatDiskSub.Text = list.StorageFreeGB is double free
+                ? L.T("use {0} GB · {1} {2} free", onHost.ToString("0", Ui), list.StorageDrive, free.ToString("0", Ui))
+                : L.T("take {0} GB on the PC", onHost.ToString("0", Ui));
+            var diskTip = L.T("Used and size of all users’ C: drives (read while each one is on).\n") +
+                          L.T("On the PC they take {0} GB: their disks {1} GB + the shared base (Zygote) {2} GB.", onHost.ToString("0.0", Ui), (onHost - (list.ZygoteFileGB ?? 0)).ToString("0.0", Ui), (list.ZygoteFileGB ?? 0).ToString("0.0", Ui));
+            if (list.StorageFreeGB is double f2 && list.StorageTotalGB is double t2)
+                diskTip += L.T("\n{0} has {1} GB free of {2} GB.", list.StorageDrive, f2.ToString("0.0", Ui), t2.ToString("0", Ui));
+            // Other drives with users: their free space too.
+            foreach (var d in list.Drives.Where(d => !d.IsDataDrive && vms.Any(i => i.Drive == d.Letter)))
+            {
+                StatDiskSub.Text += L.T(" · {0} {1} free", d.Letter, d.FreeGB.ToString("0", Ui));
+                diskTip += L.T("\n{0} has {1} GB free of {2} GB.", d.Letter, d.FreeGB.ToString("0.0", Ui), d.TotalGB.ToString("0", Ui));
+            }
+            StatDiskSub.ToolTip = StatDisk.ToolTip = diskTip;
+        }
     }
 
     private ListResult? _lastList;
@@ -415,20 +478,21 @@ public partial class MainWindow : Window
     // MoonlightWeb (linckosz) runs in this user's session: its state is checked here, not in the service.
     private bool _webInstalled, _webRunning;
 
-    private void UpdateWeb(ListResult? l)
+    private void UpdateWeb(LocalProbe? probe)
     {
-        _webInstalled = MoonlightWebLocal.Installed;
-        _webRunning = _webInstalled && MoonlightWebLocal.Running;
+        var p = probe ?? ProbeLocal();
+        _webInstalled = p.WebInstalled;
+        _webRunning = p.WebRunning;
         WebButton.IsEnabled = _webInstalled;
-        var (color, tip) = !_webInstalled ? ("#5A6384", L.T("MoonlightWeb is not installed (github.com/linckosz/moonlight-web)."))
-                         : _webRunning ? ("#2EF2B8", L.T("MoonlightWeb: play the users from the browser.\n{0}\nAt home: https://<this PC’s IP>. Away from home: “Share”.", MoonlightWebLocal.LocalUrl))
-                         : ("#FFB547", L.T("MoonlightWeb is stopped: clicking starts and opens it."));
-        WebDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        var (brush, tip) = !_webInstalled ? (DotOffBrush, L.T("MoonlightWeb is not installed (github.com/linckosz/moonlight-web)."))
+                         : _webRunning ? (DotGreenBrush, L.T("MoonlightWeb: play the users from the browser.\n{0}\nAt home: https://<this PC’s IP>. Away from home: “Share”.", MoonlightWebLocal.LocalUrl))
+                         : (DotAmberBrush, L.T("MoonlightWeb is stopped: clicking starts and opens it."));
+        WebDot.Fill = brush;
         WebButton.ToolTip = tip;
         ToolTipService.SetShowOnDisabled(WebButton, true);
 
-        var shared = ShareTunnel.CurrentUrl();
-        ShareDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(shared is null ? "#5A6384" : "#2EF2B8"));
+        var shared = p.ShareUrl;
+        ShareDot.Fill = shared is null ? DotOffBrush : DotGreenBrush;
         ShareButton.ToolTip = shared is null ? L.T("Share MoonlightWeb over the internet with a trycloudflare link and a PIN") : L.T("Shared at {0}", shared);
     }
 
@@ -447,10 +511,10 @@ public partial class MainWindow : Window
 
     private async void Web_Click(object sender, RoutedEventArgs e) => await OpenWebAsync();
 
-    private void Share_Click(object sender, RoutedEventArgs e)
+    private async void Share_Click(object sender, RoutedEventArgs e)
     {
         new ShareWindow { Owner = this }.ShowDialog();
-        UpdateWeb(_lastList);
+        UpdateWeb(await Task.Run(ProbeLocal));
     }
 
     private async void OpenInBrowser_Click(object sender, RoutedEventArgs e)
@@ -469,7 +533,7 @@ public partial class MainWindow : Window
         var others = (_lastList?.Instances ?? []).Where(i => i.Name != card.Name && i.Port is not null && !i.Placeholder)
                                                  .ToDictionary(i => i.Name, i => i.Port!.Value);
         var host = _lastList?.HostAddresses.FirstOrDefault();
-        var w = new PortWindow(card.Name, card.Status?.Port, card.IsRunning, others, host) { Owner = this };
+        var w = new PortWindow(card.Name, card.Status?.Port, card.IsRunning, others, host, card.IsSession) { Owner = this };
         if (w.ShowDialog() == true) await RefreshAsync();
     }
 
@@ -522,15 +586,16 @@ public partial class MainWindow : Window
 
     private void ShowService(bool ok, string text, bool transitioning = false)
     {
-        var c = (Color)ColorConverter.ConvertFromString(transitioning ? "#FFB547" : ok ? "#2EF2B8" : "#FF5C7A");
+        var c = transitioning ? AmberC : ok ? GreenC : RedC;
+        var b = transitioning ? DotAmberBrush : ok ? DotGreenBrush : DotRedBrush;
         ServicePill.ToolTip = text;
-        ServiceDot.Fill = new SolidColorBrush(c);
+        ServiceDot.Fill = b;
         if (ServiceDot.Effect is DropShadowEffect glow) glow.Color = c;
         ServiceText.Text = text;
-        ServiceText.Foreground = ok && !transitioning ? (Brush)FindResource("Muted") : new SolidColorBrush(c);
+        ServiceText.Foreground = ok && !transitioning ? (Brush)FindResource("Muted") : b;
     }
 
-    // ── Servicio ──
+    // ── Service ──
 
     private async Task ServiceActionAsync(string doing, Func<Task> action)
     {
@@ -592,8 +657,10 @@ public partial class MainWindow : Window
     {
         if ((sender as Button)?.Tag is not InstanceCard card) return;
         var on = card.IsRunning ? L.T(" It is on now: it will be cut off at once, and anyone playing will lose what they haven’t saved.") : "";
-        if (!DarkDialog.Show(this, L.T("Delete “{0}”?", card.Title),
-                L.T("Its Windows, games, files, Moonlight pairing, network connection and firewall rules are deleted forever.{0}\n\nThis can’t be undone.", on),
+        var msg = card.IsSession
+            ? L.T("Its LumenBox configuration, isolated Sunshine setup, Moonlight pairing and firewall rules are deleted forever. If LumenBox created its local Windows account, that account is also removed; existing Windows accounts are kept.{0}\n\nThis can’t be undone.", on)
+            : L.T("Its Windows, games, files, Moonlight pairing, network connection and firewall rules are deleted forever.{0}\n\nThis can’t be undone.", on);
+        if (!DarkDialog.Show(this, L.T("Delete “{0}”?", card.Title), msg,
                 L.T("Delete forever"), L.T("Cancel"), danger: true, typeToConfirm: card.Name)) return;
         await SendActionAsync(card, Commands.Delete);
     }
@@ -606,7 +673,7 @@ public partial class MainWindow : Window
             var r = await PipeClient.SendAsync(new PipeRequest(cmd, card.Name), timeoutMs);
             card.SetLocalError(r.Ok ? null : r.Error ?? L.T("The service did not accept the action."));
         }
-        catch (ServiceUnavailableException ex) { card.SetLocalError(ex.Message); }
+        catch (Exception ex) { card.SetLocalError(ex.Message); }
         finally { card.Sending = false; }
         await RefreshAsync();
     }
@@ -619,8 +686,10 @@ public partial class MainWindow : Window
     private async void Stop_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.Tag is not InstanceCard card) return;
-        bool yes = DarkDialog.Show(this, L.T("Shut down “{0}”?", card.Title),
-            L.T("Its Windows shuts down cleanly. If someone is playing on it, their session will be cut off."),
+        var msg = card.IsSession
+            ? L.T("Its Windows session signs out cleanly and its Sunshine stops. If someone is playing on it, their session will be cut off.")
+            : L.T("Its Windows shuts down cleanly. If someone is playing on it, their session will be cut off.");
+        bool yes = DarkDialog.Show(this, L.T("Shut down “{0}”?", card.Title), msg,
             L.T("Shut down"), L.T("Cancel"), danger: true);
         if (yes) await SendActionAsync(card, Commands.Stop);
     }
@@ -629,8 +698,10 @@ public partial class MainWindow : Window
     {
         if ((sender as Button)?.Tag is not InstanceCard card) return;
         var busy = card.HasOperation ? L.T(" Whatever it is doing now is cut off too.") : "";
-        if (DarkDialog.Show(this, L.T("Force “{0}” to shut down?", card.Title),
-                L.T("It is cut off at once, without waiting for its Windows, as if you unplugged it.{0} Anything unsaved is lost, and if Windows was updating, the next start may take longer.", busy),
+        var msg = card.IsSession
+            ? L.T("Its Sunshine and background Windows session are terminated at once.{0} Anything unsaved in that session is lost.", busy)
+            : L.T("It is cut off at once, without waiting for its Windows, as if you unplugged it.{0} Anything unsaved is lost, and if Windows was updating, the next start may take longer.", busy);
+        if (DarkDialog.Show(this, L.T("Force “{0}” to shut down?", card.Title), msg,
                 L.T("Force shutdown"), L.T("Cancel"), danger: true))
             await SendActionAsync(card, Commands.Kill, 30000);
     }
@@ -638,8 +709,10 @@ public partial class MainWindow : Window
     private async void Restart_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.Tag is not InstanceCard card) return;
-        if (DarkDialog.Show(this, L.T("Restart “{0}”?", card.Title),
-                L.T("Its Windows shuts down cleanly and starts again (about a minute). If someone is playing on it, their session will be cut off."),
+        var msg = card.IsSession
+            ? L.T("Its Windows session signs out and starts again with Sunshine (a few seconds). If someone is playing on it, their session will be cut off.")
+            : L.T("Its Windows shuts down cleanly and starts again (about a minute). If someone is playing on it, their session will be cut off.");
+        if (DarkDialog.Show(this, L.T("Restart “{0}”?", card.Title), msg,
                 L.T("Restart"), L.T("Cancel")))
             await SendActionAsync(card, Commands.Restart);
     }
@@ -688,11 +761,12 @@ public partial class MainWindow : Window
     {
         if ((sender as Button)?.Tag is not InstanceCard { LogPath: { } path } card) return;
         if (!File.Exists(path)) { DarkDialog.Show(this, L.T("Can’t find the log"), path, L.T("OK")); return; }
-        // Title: user and action (the file name is YYYYMMDD-HHMMSS-action.log).
+        // Title: user and action (the file name is YYYYMMDD-HHMMSS-action.log, where action may contain hyphens).
         var parts = Path.GetFileNameWithoutExtension(path).Split('-');
-        var what = parts.Length >= 3 && DateTime.TryParseExact(parts[0] + parts[1], "yyyyMMddHHmmss", Ui, DateTimeStyles.None, out var t)
-            ? $"{card.Name} · {ActionName(parts[2])} · {t:dd/MM HH:mm}"
-            : card.Name;
+        var kind = parts.Length >= 3 ? string.Join('-', parts.Skip(2)) : "";
+        var what = parts.Length >= 3 && DateTime.TryParseExact(parts[0] + parts[1], "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)
+            ? $"{card.Title} · {ActionName(kind)} · {t.ToString("dd/MM HH:mm", Ui)}"
+            : card.Title;
         new LogWindow(what, path) { Owner = this }.Show();
     }
 
@@ -709,6 +783,19 @@ public partial class MainWindow : Window
         OperationKinds.Optimize => L.T("free RAM"),
         OperationKinds.Kill => L.T("force shutdown"),
         OperationKinds.Resources => L.T("change RAM and CPU"),
+        OperationKinds.Update => L.T("update"),
+        OperationKinds.Remote => L.T("turn on playing from outside"),
+        OperationKinds.RemoteOff => L.T("turn off playing from outside"),
+        OperationKinds.Snapshot => L.T("take a snapshot"),
+        OperationKinds.SnapshotRestore => L.T("go back to a snapshot"),
+        OperationKinds.SnapshotDelete => L.T("delete a snapshot"),
+        OperationKinds.Template => L.T("save it as a template"),
+        OperationKinds.Backup => L.T("back it up"),
+        OperationKinds.Limits => L.T("change the limits"),
+        OperationKinds.Move => L.T("move it to another drive"),
+        OperationKinds.Library => L.T("change the game library"),
+        OperationKinds.LibraryEdit => L.T("edit the game library"),
+        OperationKinds.LibraryDone => L.T("finish editing the game library"),
         _ => kind,
     };
 
@@ -717,15 +804,13 @@ public partial class MainWindow : Window
     /// <summary>Language menu: the app restarts in the chosen language.</summary>
     private void Lang_Click(object sender, RoutedEventArgs e)
     {
-        var bg = new SolidColorBrush(Color.FromRgb(0x16, 0x1A, 0x27));
         var menu = new ContextMenu
         {
             PlacementTarget = LangButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
-            Background = bg, Foreground = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x31, 0x48)),
         };
         foreach (var (code, name) in L.Languages)
         {
-            var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = code == L.Current, Foreground = Brushes.White, Background = bg };
+            var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = code == L.Current };
             item.Click += (_, _) => Lang.Change(code);
             menu.Items.Add(item);
         }

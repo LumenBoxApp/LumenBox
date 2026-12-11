@@ -111,6 +111,7 @@ namespace LumenBoxInvite
                 {
                     using (var p = Process.Start(new ProcessStartInfo(Application.ExecutablePath, again) { UseShellExecute = true, Verb = "runas" }))
                     {
+                        if (p == null) return 3;
                         p.WaitForExit();
                         return p.ExitCode;
                     }
@@ -278,12 +279,16 @@ namespace LumenBoxInvite
                 inv = new Invite();
                 inv.FilePath = path; inv.Block = block;
                 inv.Organization = Get(d, "org"); inv.ClientId = Get(d, "cid"); inv.ClientSecret = Get(d, "csec");
-                inv.Host = Get(d, "host"); inv.Port = int.Parse(Get(d, "port"));
+                inv.Host = Get(d, "host"); inv.Port = int.Parse(Get(d, "port"), System.Globalization.CultureInfo.InvariantCulture);
                 inv.Machine = Get(d, "machine"); inv.Owner = Get(d, "owner"); inv.Friend = Get(d, "friend");
                 inv.Pin = Get(d, "pin"); inv.App = d.ContainsKey("app") ? d["app"] : "Desktop";
                 inv.ExpiresUtc = DateTime.Parse(Get(d, "expires"), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+                IPAddress hostIp;
+                byte[] hostBytes = IPAddress.TryParse(inv.Host, out hostIp) && hostIp.AddressFamily == AddressFamily.InterNetwork && hostIp.ToString() == inv.Host
+                    ? hostIp.GetAddressBytes() : null;
                 if (!Regex.IsMatch(inv.Organization, "^[a-z0-9-]{3,63}$") || !Regex.IsMatch(inv.Pin, "^\\d{4}$") ||
-                    !Regex.IsMatch(inv.Host, "^100\\.(9[6-9]|1[01][0-9]|12[0-7])\\.\\d{1,3}\\.\\d{1,3}$"))
+                    inv.Port < 1 || inv.Port > 65535 ||
+                    hostBytes == null || hostBytes[0] != 100 || hostBytes[1] < 96 || hostBytes[1] > 127)
                     throw new FormatException("data out of range");
                 // They end up in mdm.xml and on Moonlight's command line: no quotes, tags or line breaks.
                 if (!Regex.IsMatch(inv.ClientId, "^[A-Za-z0-9._-]{1,128}$") || !Regex.IsMatch(inv.ClientSecret, "^[A-Za-z0-9._-]{1,256}$") ||
@@ -292,7 +297,11 @@ namespace LumenBoxInvite
                 if (d.ContainsKey("broker"))
                 {
                     inv.Broker = Get(d, "broker").TrimEnd('/'); inv.GroupId = Get(d, "gid"); inv.GroupSecret = Get(d, "gsec");
-                    if (!inv.Broker.StartsWith("https://", StringComparison.Ordinal) || !Regex.IsMatch(inv.GroupId, "^[0-9a-f]{16}$") ||
+                    Uri brokerUri;
+                    if (!Uri.TryCreate(inv.Broker, UriKind.Absolute, out brokerUri) ||
+                        !string.Equals(brokerUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                        string.IsNullOrEmpty(brokerUri.Host) ||
+                        !Regex.IsMatch(inv.GroupId, "^[0-9a-f]{16}$") ||
                         !Regex.IsMatch(inv.GroupSecret, "^[0-9a-f]{48}$"))
                         throw new FormatException("wrong broker");
                     if (d.ContainsKey("tag"))
@@ -396,6 +405,7 @@ namespace LumenBoxInvite
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
@@ -427,6 +437,7 @@ namespace LumenBoxInvite
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Theme.Bg);
@@ -475,6 +486,7 @@ namespace LumenBoxInvite
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Theme.Bg);
@@ -500,6 +512,7 @@ namespace LumenBoxInvite
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -508,10 +521,11 @@ namespace LumenBoxInvite
             float k = K, logo = 52 * k, tx = 0;
             if (Logo != null) { g.DrawImage(Logo, 0, 0, logo, logo); tx = logo + 16 * k; }
             var size = g.MeasureString(Title, TitleFont);
-            var tr = new RectangleF(tx, -2 * k, Math.Max(1, size.Width), size.Height);
-            using (var b = new LinearGradientBrush(new RectangleF(tr.X, tr.Y, Math.Min(tr.Width, Width - tx) + 1, tr.Height), Theme.Cyan, Theme.Violet, LinearGradientMode.Horizontal))
+            var tr = new RectangleF(tx, -2 * k, Math.Max(1f, size.Width), Math.Max(1f, size.Height));
+            float bw = Math.Max(1f, Math.Min(tr.Width, Math.Max(1f, Width - tx)) + 1f);
+            using (var b = new LinearGradientBrush(new RectangleF(tr.X, tr.Y, bw, tr.Height), Theme.Cyan, Theme.Violet, LinearGradientMode.Horizontal))
                 g.DrawString(Title, TitleFont, b, tr.X, tr.Y);
-            TextRenderer.DrawText(g, Subtitle, Font, new Rectangle((int)tx, (int)(size.Height - 2 * k), Width - (int)tx, Height), Theme.Muted,
+            TextRenderer.DrawText(g, Subtitle, Font, new Rectangle((int)tx, (int)(size.Height - 2 * k), Math.Max(1, Width - (int)tx), Height), Theme.Muted,
                 TextFormatFlags.WordBreak | TextFormatFlags.Top);
         }
     }
@@ -658,9 +672,34 @@ namespace LumenBoxInvite
 
         protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); DoLayout(); }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _spin.Stop();
+                _spin.Dispose();
+                if (_header != null)
+                {
+                    if (_header.Logo != null) { _header.Logo.Dispose(); _header.Logo = null; }
+                    if (_header.TitleFont != null) { _header.TitleFont.Dispose(); _header.TitleFont = null; }
+                }
+            }
+            base.Dispose(disposing);
+        }
+
         // ---------- UI (from any thread) ----------
 
-        void Ui(Action a) { if (InvokeRequired) BeginInvoke(a); else a(); }
+        void Ui(Action a)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                if (InvokeRequired) BeginInvoke((Action)delegate { if (!IsDisposed) a(); });
+                else a();
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
 
         void Step(int k, string state, string text)
         {
@@ -806,12 +845,21 @@ namespace LumenBoxInvite
                 if (m.Success && m.Groups[1].Value != _inv.Organization)
                 {
                     bool ok = false;
-                    Invoke((Action)delegate
+                    if (!IsDisposed && IsHandleCreated)
                     {
-                        ok = MessageBox.Show(this, L.T("Your Cloudflare WARP is already set up for another organization (“{0}”).", m.Groups[1].Value) + "\n\n" +
-                            L.T("If you continue, it switches to {0}’s and you will leave the other one. Continue?", _inv.Owner), "LumenBox",
-                            MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
-                    });
+                        try
+                        {
+                            Invoke((Action)delegate
+                            {
+                                if (IsDisposed) return;
+                                ok = MessageBox.Show(this, L.T("Your Cloudflare WARP is already set up for another organization (“{0}”).", m.Groups[1].Value) + "\n\n" +
+                                    L.T("If you continue, it switches to {0}’s and you will leave the other one. Continue?", _inv.Owner), "LumenBox",
+                                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+                            });
+                        }
+                        catch (ObjectDisposedException) { }
+                        catch (InvalidOperationException) { }
+                    }
                     if (!ok) throw new Exception(L.T("Cancelled: your Cloudflare WARP was not touched."));
                 }
             }
@@ -820,19 +868,21 @@ namespace LumenBoxInvite
                 string local = Beside("Cloudflare_WARP*.msi");
                 // Checked and installed from a folder only administrators can write: nothing can swap it in between.
                 string msi = Path.Combine(SecureWorkDir(), "Cloudflare_WARP.msi");
-                bool downloaded = true;
-                if (local == null)
+                try
                 {
-                    Log("Downloading Cloudflare WARP from downloads.cloudflareclient.com...");
-                    Download("https://downloads.cloudflareclient.com/v1/download/windows/ga", msi);
+                    if (local == null)
+                    {
+                        Log("Downloading Cloudflare WARP from downloads.cloudflareclient.com...");
+                        Download("https://downloads.cloudflareclient.com/v1/download/windows/ga", msi);
+                    }
+                    else { Log("Using the WARP installer next to the invitation: " + Path.GetFileName(local)); File.Copy(local, msi, true); }
+                    string signer = VerifySignature(msi);
+                    if (signer == null || !Regex.IsMatch(signer, "O=\"?Cloudflare, Inc")) throw new Exception(L.T("The WARP installer is not signed by Cloudflare: I won’t install it."));
+                    Log("Valid signature (Cloudflare). Installing...");
+                    int code = RunWait("msiexec.exe", "/i \"" + msi + "\" /qn /norestart ORGANIZATION=" + _inv.Organization, 600);
+                    if (code != 0 && code != 3010) throw new Exception(L.T("Cloudflare WARP could not be installed (code {0}).", code));
                 }
-                else { Log("Using the WARP installer next to the invitation: " + Path.GetFileName(local)); File.Copy(local, msi, true); }
-                string signer = VerifySignature(msi);
-                if (signer == null || !Regex.IsMatch(signer, "O=\"?Cloudflare, Inc")) throw new Exception(L.T("The WARP installer is not signed by Cloudflare: I won’t install it."));
-                Log("Valid signature (Cloudflare). Installing...");
-                int code = RunWait("msiexec.exe", "/i \"" + msi + "\" /qn /norestart ORGANIZATION=" + _inv.Organization, 600);
-                if (code != 0 && code != 3010) throw new Exception(L.T("Cloudflare WARP could not be installed (code {0}).", code));
-                if (downloaded) try { Directory.Delete(Path.GetDirectoryName(msi), true); } catch { }
+                finally { try { Directory.Delete(Path.GetDirectoryName(msi), true); } catch { } }
             }
             else Log("Cloudflare WARP was already installed.");
 
@@ -932,14 +982,22 @@ namespace LumenBoxInvite
                     catch (WebException ex)
                     {
                         last = ex.Message;
-                        if (ex.Response != null)
-                            try { using (var r = new StreamReader(ex.Response.GetResponseStream())) last = r.ReadToEnd(); } catch { }
-                        last = JsonError(last) + " [" + ip + "]";
-                        var http = ex.Response as HttpWebResponse;
-                        if (http != null && http.StatusCode == (HttpStatusCode)410)
+                        HttpStatusCode? status = null;
+                        using (var resp = ex.Response)
+                        {
+                            if (resp != null)
+                            {
+                                var http = resp as HttpWebResponse;
+                                if (http != null) status = http.StatusCode;
+                                try { using (var r = new StreamReader(resp.GetResponseStream())) last = r.ReadToEnd(); } catch { }
+                            }
+                        }
+                        string errText = JsonError(last);
+                        last = errText + " [" + ip + "]";
+                        if (status == (HttpStatusCode)410)
                             throw new RevokedException(L.T("{0} has removed your access to “{1}”. If it is a mistake, ask them for a new invitation.", _inv.Owner, _inv.Machine));
-                        if (http != null && (http.StatusCode == HttpStatusCode.NotFound || http.StatusCode == (HttpStatusCode)400))
-                            throw new Exception(L.T("The invitation is no longer valid ({0}). Ask {1} for another one.", JsonError(last), _inv.Owner));
+                        if (status == HttpStatusCode.NotFound || status == (HttpStatusCode)400)
+                            throw new Exception(L.T("The invitation is no longer valid ({0}). Ask {1} for another one.", errText, _inv.Owner));
                     }
                 }
                 else last = ip == null ? L.T("no WARP IP yet") : L.T("no device ID yet");
@@ -951,7 +1009,9 @@ namespace LumenBoxInvite
         static string JsonError(string s)
         {
             var m = Regex.Match(s ?? "", "\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-            return m.Success ? Regex.Unescape(m.Groups[1].Value) : (s ?? "").Trim();
+            if (!m.Success) return (s ?? "").Trim();
+            try { return Regex.Unescape(m.Groups[1].Value); }
+            catch { return m.Groups[1].Value; }
         }
 
         // IP of this PC on the WARP network (Cloudflare adapter, 100.96.0.0/12).
@@ -1284,13 +1344,22 @@ namespace LumenBoxInvite
                 }
                 Type t = Type.GetTypeFromProgID("WScript.Shell");
                 object shell = Activator.CreateInstance(t);
-                object sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
-                Type st = sc.GetType();
-                st.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { target });
-                st.InvokeMember("Arguments", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { arguments });
-                st.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { L.T("Play on “{0}” from {1}", _inv.Machine, _inv.Owner) });
-                st.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { _moonlight + ",0" });   // Moonlight's icon
-                st.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
+                object sc = null;
+                try
+                {
+                    sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                    Type st = sc.GetType();
+                    st.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { target });
+                    st.InvokeMember("Arguments", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { arguments });
+                    st.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { L.T("Play on “{0}” from {1}", _inv.Machine, _inv.Owner) });
+                    st.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { _moonlight + ",0" });   // Moonlight's icon
+                    st.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
+                }
+                finally
+                {
+                    if (sc != null) try { Marshal.FinalReleaseComObject(sc); } catch { }
+                    if (shell != null) try { Marshal.FinalReleaseComObject(shell); } catch { }
+                }
                 Log("Desktop shortcut: " + Path.GetFileName(lnk));
             }
             catch (Exception ex) { Log("Could not create the shortcut: " + ex.Message); }
@@ -1304,9 +1373,15 @@ namespace LumenBoxInvite
 
         static bool SamePath(string a, string b) { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
 
-        static string SafeName(string s) { foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_'); return s; }
+        static string SafeName(string s)
+        {
+            s = s ?? "";
+            foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            s = s.Trim().TrimEnd('.');
+            return s.Length > 0 ? s : "PC";
+        }
 
-        // ---------- utilidades ----------
+        // ---------- utilities ----------
 
         static WebClient NewClient()
         {
@@ -1327,7 +1402,7 @@ namespace LumenBoxInvite
                 rq.Timeout = ms; rq.ReadWriteTimeout = ms; rq.Proxy = null;
                 using (var rs = (HttpWebResponse)rq.GetResponse()) return true;
             }
-            catch (WebException ex) { return ex.Response != null; }   // an HTTP error is also a reply from Sunshine
+            catch (WebException ex) { using (ex.Response) return ex.Response != null; }   // an HTTP error is also a reply from Sunshine
             catch { return false; }
         }
 
@@ -1345,12 +1420,18 @@ namespace LumenBoxInvite
         {
             try
             {
+                var sb = new StringBuilder();
                 var psi = new ProcessStartInfo(file, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-                using (var p = Process.Start(psi))
+                using (var p = new Process { StartInfo = psi })
                 {
-                    string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-                    p.WaitForExit(timeoutSec * 1000);
-                    return o;
+                    p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutSec * 1000)) { try { p.Kill(); } catch { } }
+                    else { p.WaitForExit(); }
+                    lock (sb) return sb.ToString();
                 }
             }
             catch (Exception ex) { return ex.Message; }
@@ -1369,9 +1450,17 @@ namespace LumenBoxInvite
             };
             int r;
             try { var g = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); r = WinVerifyTrust(IntPtr.Zero, ref g, ref data); }
-            finally { Marshal.FreeHGlobal(pFile); }
+            finally
+            {
+                Marshal.DestroyStructure(pFile, typeof(WINTRUST_FILE_INFO));
+                Marshal.FreeHGlobal(pFile);
+            }
             if (r != 0) return null;
-            try { return X509Certificate.CreateFromSignedFile(file).Subject; } catch { return null; }
+            try
+            {
+                using (var cert = X509Certificate.CreateFromSignedFile(file)) return cert.Subject;
+            }
+            catch { return null; }
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

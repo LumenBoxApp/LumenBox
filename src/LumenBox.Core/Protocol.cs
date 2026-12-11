@@ -131,6 +131,18 @@ public static class Commands
     public const string History = "history";
     /// <summary>Web panel: Enabled, WebPort, WebPassword (empty = keep the current one).</summary>
     public const string WebPanel = "web-panel";
+    /// <summary>Validates local Windows credentials (WindowsUser, WindowsPassword) for a Session user.</summary>
+    public const string TestCredentials = "test-credentials";
+    /// <summary>Lists detected physical and virtual (ViGEmBus) gamepads and their session isolation state.</summary>
+    public const string Gamepads = "gamepads";
+    /// <summary>Assigns a gamepad (GamepadId) to "console", a Session user name, or "" (automatic/shared).</summary>
+    public const string AssignGamepad = "assign-gamepad";
+    /// <summary>Sets a Session user's RDP desktop resolution (Width, Height).</summary>
+    public const string SetDisplay = "display";
+    /// <summary>Lists paired Moonlight clients from a user's Sunshine instance.</summary>
+    public const string Clients = "clients";
+    /// <summary>Unpairs a Moonlight client by UUID (Name, ClientUuid).</summary>
+    public const string UnpairClient = "unpair-client";
 }
 
 /// <summary>A snapshot of a user's disk.</summary>
@@ -205,6 +217,32 @@ public sealed class StreamStatus
     public int? Fps { get; set; }
 }
 
+/// <summary>Host readiness for concurrent Windows user sessions (Backend = "Session").</summary>
+public sealed class SessionCapabilities
+{
+    public bool TermServiceRunning { get; set; }
+    public bool ConcurrentRdpReady { get; set; }
+    public bool SunshineMsiReady { get; set; }
+}
+
+/// <summary>Detected physical or virtual (ViGEmBus) controller and its Windows session isolation state.</summary>
+public sealed class GamepadInfo
+{
+    public string InstanceId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsVirtual { get; set; }
+    public uint? SessionId { get; set; }
+    /// <summary>"" = automatic, "console" = host console, or an instance name.</summary>
+    public string AssignedTo { get; set; } = "";
+}
+
+/// <summary>A Moonlight client paired with a user's Sunshine.</summary>
+public sealed class PairedClientInfo
+{
+    public string Uuid { get; set; } = "";
+    public string Name { get; set; } = "";
+}
+
 /// <summary>The web panel (manage the users from the phone).</summary>
 public sealed class WebPanelInfo
 {
@@ -275,8 +313,21 @@ public sealed class GuestProcess
     public int? Session { get; set; }
 }
 
+public static class Backends
+{
+    public const string Hcs = "Hcs";
+    public const string HyperV = "HyperV";
+    public const string Session = "Session";
+}
+
 public sealed class PipeRequest
 {
+    /// <summary>Only for create: "Hcs" (light VM, default) or "Session" (concurrent Windows user session).</summary>
+    public string? Backend { get; set; }
+    /// <summary>Only for create (Session backend): existing local Windows user name, or null to create one automatically.</summary>
+    public string? WindowsUser { get; set; }
+    /// <summary>Only for create (Session backend): password for an existing local Windows user (never logged).</summary>
+    public string? WindowsPassword { get; set; }
     /// <summary>Only for create.</summary>
     public int? MemoryGB { get; set; }
     /// <summary>Only for create.</summary>
@@ -344,6 +395,14 @@ public sealed class PipeRequest
     /// <summary>web-panel.</summary>
     public int? WebPort { get; set; }
     public string? WebPassword { get; set; }
+    /// <summary>assign-gamepad: PnP device instance ID and target ("", "console", or instance name).</summary>
+    public string? GamepadId { get; set; }
+    public string? GamepadTarget { get; set; }
+    /// <summary>display: Session desktop resolution.</summary>
+    public int? Width { get; set; }
+    public int? Height { get; set; }
+    /// <summary>unpair-client: Sunshine client UUID.</summary>
+    public string? ClientUuid { get; set; }
 
     public PipeRequest() { }
     public PipeRequest(string cmd, string? name = null) { Cmd = cmd; Name = name; }
@@ -398,6 +457,10 @@ public sealed class ListResult
     /// <summary>Action in progress on the library (create or delete it).</summary>
     public OperationInfo? LibraryOperation { get; set; }
     public OperationResult? LibraryLastResult { get; set; }
+    /// <summary>Enabled local Windows accounts on the PC (for creating a Session user linked to an existing account).</summary>
+    public List<string> LocalUsers { get; set; } = new();
+    /// <summary>Host readiness for concurrent Windows user sessions (TermService, TermWrap/multi-session, Sunshine MSI).</summary>
+    public SessionCapabilities? SessionCapabilities { get; set; }
 }
 
 public static class VmStates
@@ -496,6 +559,13 @@ public sealed class InstanceStatus
     public bool GameMode { get; set; }
     /// <summary>MAC of its network card (what Moonlight sends Wake-on-LAN to).</summary>
     public string? Mac { get; set; }
+    /// <summary>For Session backend: local Windows account name.</summary>
+    public string? WindowsUser { get; set; }
+    /// <summary>For Session backend: active Windows Session ID when running.</summary>
+    public int? SessionId { get; set; }
+    /// <summary>For Session backend: configured desktop width/height (default 1920x1080).</summary>
+    public int? SessionWidth { get; set; }
+    public int? SessionHeight { get; set; }
 }
 
 public static class OutdatedParts
@@ -535,6 +605,7 @@ public static class OperationKinds
     public const string LibraryDelete = "library-delete";
     public const string LibraryEdit = "library-edit";
     public const string LibraryDone = "library-done";
+    public const string Display = "display";
 }
 
 public sealed class OperationInfo

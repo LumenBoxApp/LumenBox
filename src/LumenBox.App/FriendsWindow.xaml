@@ -6,6 +6,7 @@
         Background="{StaticResource WindowBackground}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Icon="pack://application:,,,/Assets/LumenBox.ico" FontFamily="{StaticResource UiFont}"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="26,22,26,22">
         <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
             <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource BrandGradient}" Margin="0,0,12,0">
@@ -47,8 +48,7 @@
                 <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="{l:T 'Client ID (ends in .access)'}" Margin="0,0,0,4"/>
                 <TextBox x:Name="ClientIdBox" Style="{StaticResource Field}" MaxLength="60" FontFamily="{StaticResource MonoFont}"/>
                 <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" Text="Client Secret" Margin="0,0,0,4"/>
-                <PasswordBox x:Name="SecretBox" MaxLength="200" Height="34" Padding="8,6" Margin="0,0,0,12"
-                             Background="{StaticResource PanelHi}" Foreground="{StaticResource Text}" BorderBrush="{StaticResource Line}" CaretBrush="White"/>
+                <PasswordBox x:Name="SecretBox" Style="{StaticResource PasswordField}" MaxLength="200" Margin="0,0,0,12" Padding="10,7" FontSize="13"/>
                 <Button Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Content="{l:T 'Save'}" Padding="16,8" Margin="0" Click="SaveWarp_Click"/>
             </StackPanel>
         </Border>
@@ -133,4 +133,5 @@
             <Button Style="{StaticResource BaseButton}" Content="{l:T 'Close'}" IsCancel="True" Margin="0" Click="Close_Click"/>
         </StackPanel>
     </StackPanel>
+    </ScrollViewer>
 </Window>

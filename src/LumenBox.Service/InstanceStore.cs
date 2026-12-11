@@ -6,7 +6,9 @@ namespace LumenBox.Service;
 /// <summary>Data of an isolated user read from its instance.json (without the passwords).</summary>
 sealed record InstanceDef(string Name, string Backend, string? VmId, string? Ip, int? Port, int? MemoryGB, string? Error, int? Cpu = null, int? DiskGB = null,
                           int? GuestVersion = null, string[]? GpuDriverDirs = null, string? WarpIp = null, string? WarpDeviceId = null,
-                          string? Mac = null, int? CpuLimit = null, string? CpuPriority = null, bool Library = false, string? Template = null, string? DiskParent = null);
+                          string? Mac = null, int? CpuLimit = null, string? CpuPriority = null, bool Library = false, string? Template = null, string? DiskParent = null,
+                          string? WindowsUser = null, bool ManagedWindowsUser = false, string? LoopbackIp = null,
+                          int? SessionWidth = null, int? SessionHeight = null);
 
 /// <summary>Sunshine web UI account of a user (the password, decrypted).</summary>
 sealed record SunshineLogin(string User, string Password);
@@ -48,6 +50,18 @@ static partial class InstanceStore
         catch { return null; }
     }
 
+    /// <summary>Windows account password of a user (UserPassword in "m:" format, decrypted). Null if it can't be read.</summary>
+    public static string? ReadUserPassword(string storageRoot, string name)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(File.ReadAllText(Path.Combine(storageRoot, "instances", name, "instance.json")));
+            var pass = d.RootElement.TryGetProperty("UserPassword", out var p) ? p.GetString() : null;
+            return pass is null ? null : Dpapi.Unprotect(pass);
+        }
+        catch { return null; }
+    }
+
     private static InstanceDef Read(string dirName, string file)
     {
         try
@@ -67,7 +81,9 @@ static partial class InstanceStore
                 else if (g.ValueKind == JsonValueKind.String) dirs = [g.GetString()!];
             }
             return new InstanceDef(name, backend, Str("VmId"), Str("Ip"), Int("Port"), Int("MemoryGB"), null, Int("Cpu"), Int("DiskGB"), Int("GuestVersion"), dirs, Str("WarpIp"), Str("WarpDeviceId"),
-                                   Str("Mac"), Int("CpuLimit"), Str("CpuPriority"), r.TryGetProperty("Library", out var lib) && lib.ValueKind == JsonValueKind.True, Str("Template"), Str("DiskParent"));
+                                   Str("Mac"), Int("CpuLimit"), Str("CpuPriority"), r.TryGetProperty("Library", out var lib) && lib.ValueKind == JsonValueKind.True, Str("Template"), Str("DiskParent"),
+                                   Str("WindowsUser"), r.TryGetProperty("ManagedWindowsUser", out var mu) && mu.ValueKind == JsonValueKind.True, Str("LoopbackIp"),
+                                   Int("SessionWidth"), Int("SessionHeight"));
         }
         catch (Exception ex)
         {

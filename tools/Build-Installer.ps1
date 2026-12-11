@@ -39,20 +39,36 @@ New-Item -ItemType Directory -Force $app | Out-Null
 
 # 1. Service and app
 $dotnet = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+if (-not (Test-Path $dotnet)) {
+    $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($cmd) { $dotnet = $cmd.Source } else { throw 'Can''t find dotnet.exe.' }
+}
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_NOLOGO = '1'
+# Remove stale Release build outputs (keeping obj\project.assets.json so NuGet restore stays cached)
+# so WPF StartupObject (LumenBox.App.Program) and embedded manifests are always freshly generated.
+foreach ($p in 'LumenBox.Core', 'LumenBox.Service', 'LumenBox.App') {
+    foreach ($sub in 'bin\Release', 'obj\Release') {
+        $dir = Join-Path $repo "src\$p\$sub"
+        if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    }
+}
 foreach ($p in 'LumenBox.Service', 'LumenBox.App') {
     Write-Step "Publishing $p..."
     & $dotnet publish (Join-Path $repo "src\$p\$p.csproj") -c Release -r win-x64 --self-contained true -o $app -nologo -v q `
         -nodeReuse:false -p:UseSharedCompilation=false -p:DebugType=none
     if ($LASTEXITCODE) { throw "Publishing $p failed." }
 }
+foreach ($bin in 'LumenBox.exe', 'LumenBox.Service.exe', 'ops.ps1', 'stats.ps1') {
+    if (-not (Test-Path (Join-Path $app $bin))) { throw "Expected build output '$bin' is missing in $app." }
+}
 
 # The friend program. -FriendExe takes an already built (and signed) one, for example the artifact of the "Friend program" workflow.
 if ($FriendExe) {
+    if (-not (Test-Path -LiteralPath $FriendExe)) { throw "Can't find -FriendExe: $FriendExe" }
     Write-Step "Using the friend program $FriendExe..."
-    $sig = Get-AuthenticodeSignature $FriendExe
+    $sig = Get-AuthenticodeSignature -LiteralPath $FriendExe
     if ($sig.Status -ne 'Valid') { Write-Warning "The friend program is not signed ($($sig.Status))." }
-    Copy-Item $FriendExe (Join-Path $app 'LumenBoxInvite.exe')
+    Copy-Item -LiteralPath $FriendExe (Join-Path $app 'LumenBoxInvite.exe')
 } else {
     Write-Step 'Compiling the friend program...'
     & (Join-Path $PSScriptRoot 'Build-Friend.ps1') -OutFile (Join-Path $app 'LumenBoxInvite.exe')
@@ -92,23 +108,30 @@ Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Write-Step 'Wizard images...'
 Add-Type -AssemblyName System.Drawing
 $logo = [Drawing.Image]::FromFile((Join-Path $repo 'assets\logo.png'))
-function New-WizardBmp([int]$W, [int]$H, [int]$LogoSize, [string]$Path) {
-    $bmp = New-Object Drawing.Bitmap $W, $H
-    $g = [Drawing.Graphics]::FromImage($bmp)
-    $g.InterpolationMode = 'HighQualityBicubic'; $g.SmoothingMode = 'HighQuality'
-    $rect = New-Object Drawing.Rectangle 0, 0, $W, $H
-    $brush = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, ([Drawing.Color]::FromArgb(255, 12, 16, 30)), ([Drawing.Color]::FromArgb(255, 26, 18, 48)), 90
-    $g.FillRectangle($brush, $rect)
-    $x = [int](($W - $LogoSize) / 2); $y = [int](($H - $LogoSize) / 2)
-    $g.DrawImage($logo, $x, $y, $LogoSize, $LogoSize)
-    $g.Dispose()
-    $bmp.Save($Path, [Drawing.Imaging.ImageFormat]::Bmp); $bmp.Dispose()
-}
-New-WizardBmp 410 797 300 (Join-Path $stage 'wizard-large.bmp')
-New-WizardBmp 138 140 120 (Join-Path $stage 'wizard-small.bmp')
-$logo.Dispose()
+try {
+    function New-WizardBmp([int]$W, [int]$H, [int]$LogoSize, [string]$Path) {
+        $bmp = New-Object Drawing.Bitmap $W, $H
+        $g = [Drawing.Graphics]::FromImage($bmp)
+        $brush = $null
+        try {
+            $g.InterpolationMode = 'HighQualityBicubic'; $g.SmoothingMode = 'HighQuality'
+            $rect = New-Object Drawing.Rectangle 0, 0, $W, $H
+            $brush = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, ([Drawing.Color]::FromArgb(255, 12, 16, 30)), ([Drawing.Color]::FromArgb(255, 26, 18, 48)), 90
+            $g.FillRectangle($brush, $rect)
+            $x = [int](($W - $LogoSize) / 2); $y = [int](($H - $LogoSize) / 2)
+            $g.DrawImage($logo, $x, $y, $LogoSize, $LogoSize)
+            $bmp.Save($Path, [Drawing.Imaging.ImageFormat]::Bmp)
+        } finally {
+            if ($brush) { $brush.Dispose() }
+            $g.Dispose()
+            $bmp.Dispose()
+        }
+    }
+    New-WizardBmp 410 797 300 (Join-Path $stage 'wizard-large.bmp')
+    New-WizardBmp 138 140 120 (Join-Path $stage 'wizard-small.bmp')
+} finally { $logo.Dispose() }
 
-# 4. Instalador
+# 4. Installer
 Write-Step "Compiling the installer $version..."
 $iss = Join-Path $repo 'installer\LumenBox.iss'
 & $Iscc /Q "/DStage=$stage" "/DAppVersion=$version" $iss

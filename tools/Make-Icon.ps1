@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
     Creates assets\LumenBox.ico (16-256 px, PNG entries) from assets\logo.png.
-    Uso: powershell -ExecutionPolicy Bypass -File tools\Make-Icon.ps1
+    Usage: powershell -ExecutionPolicy Bypass -File tools\Make-Icon.ps1
 #>
 param(
     [string]$Source = (Join-Path $PSScriptRoot '..\assets\logo.png'),
@@ -24,25 +24,34 @@ try {
         $g.DrawImage($src, 0, 0, $s, $s)
         $g.Dispose()
         $ms = New-Object IO.MemoryStream
-        $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
-        $bmp.Dispose()
-        , $ms.ToArray()
+        try {
+            $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
+            , $ms.ToArray()
+        } finally {
+            $ms.Dispose()
+            $bmp.Dispose()
+        }
     }
 } finally { $src.Dispose() }
 
 # ICO format: header, one 16-byte entry per size and the PNGs after it.
 $out = New-Object IO.MemoryStream
 $w = New-Object IO.BinaryWriter $out
-$w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)
-$offset = 6 + 16 * $sizes.Count
-for ($k = 0; $k -lt $sizes.Count; $k++) {
-    $s = $sizes[$k]; $len = $pngs[$k].Length
-    $w.Write([byte]($(if ($s -ge 256) { 0 } else { $s }))); $w.Write([byte]($(if ($s -ge 256) { 0 } else { $s })))
-    $w.Write([byte]0); $w.Write([byte]0); $w.Write([uint16]1); $w.Write([uint16]32)
-    $w.Write([uint32]$len); $w.Write([uint32]$offset)
-    $offset += $len
+try {
+    $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)
+    $offset = 6 + 16 * $sizes.Count
+    for ($k = 0; $k -lt $sizes.Count; $k++) {
+        $s = $sizes[$k]; $len = $pngs[$k].Length
+        $w.Write([byte]($(if ($s -ge 256) { 0 } else { $s }))); $w.Write([byte]($(if ($s -ge 256) { 0 } else { $s })))
+        $w.Write([byte]0); $w.Write([byte]0); $w.Write([uint16]1); $w.Write([uint16]32)
+        $w.Write([uint32]$len); $w.Write([uint32]$offset)
+        $offset += $len
+    }
+    foreach ($p in $pngs) { $w.Write($p) }
+    $w.Flush()
+    [IO.File]::WriteAllBytes($Output, $out.ToArray())
+} finally {
+    $w.Dispose()
+    $out.Dispose()
 }
-foreach ($p in $pngs) { $w.Write($p) }
-$w.Flush()
-[IO.File]::WriteAllBytes($Output, $out.ToArray())
 Write-Host "Icon created: $Output ($($sizes -join ', ') px)"

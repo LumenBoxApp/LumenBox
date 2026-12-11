@@ -29,7 +29,7 @@ $script:GptMsr   = '{e3c9e316-0b5c-4db8-817d-f92df00215ae}'
 $script:GptEsp   = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 
 # =====================================================================
-#  Utilidades
+#  Utilities
 # =====================================================================
 
 function Write-LbInfo {
@@ -67,7 +67,7 @@ function Get-LumenBoxConfig {
         LiteNetworkPrefix = '192.168.251'   # /24 network; .1 is the host
     }
     if (Test-Path $script:ConfigFile) {
-        $user = Get-Content $script:ConfigFile -Raw | ConvertFrom-Json
+        $user = Get-Content $script:ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($p in $user.PSObject.Properties) { $cfg[$p.Name] = $p.Value }
     }
     [pscustomobject]$cfg
@@ -117,12 +117,14 @@ function Unprotect-LbSecret {
 }
 
 function New-LbPassword {
-    param([int]$Length = 16)
+    param([ValidateRange(8, 128)][int]$Length = 16)
     $lower = 'abcdefghijkmnopqrstuvwxyz'; $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; $digits = '23456789'
     $all = $lower + $upper + $digits
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-    $bytes = New-Object byte[] $Length
-    $rng.GetBytes($bytes)
+    try {
+        $bytes = New-Object byte[] $Length
+        $rng.GetBytes($bytes)
+    } finally { $rng.Dispose() }
     $chars = for ($i = 0; $i -lt $Length; $i++) { $all[$bytes[$i] % $all.Length] }
     # guarantees a lowercase letter, an uppercase letter and a digit
     $chars[0] = $lower[$bytes[0] % $lower.Length]
@@ -219,6 +221,21 @@ function Get-LbPartitionableGpu {
     $gpus[0]
 }
 
+function Get-LbGpuServiceStoreDir {
+    <# DriverStore folder of the kernel service the GPU uses (nvlddmkm on NVIDIA), from its ImagePath. Null if unknown. #>
+    param([Parameter(Mandatory)][string]$PnpId)
+    try {
+        $svc = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$PnpId" -Name Service -ErrorAction Stop).Service
+        if (-not $svc) { return $null }
+        $image = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$svc" -Name ImagePath -ErrorAction Stop).ImagePath
+        $m = [regex]::Match([string]$image, 'DriverStore\\FileRepository\\(?<dir>[^\\]+)\\', 'IgnoreCase')
+        if (-not $m.Success) { return $null }
+        $dir = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository\$($m.Groups['dir'].Value)"
+        if (-not (Test-Path -LiteralPath $dir)) { return $null }
+        return $dir.ToLower()
+    } catch { return $null }
+}
+
 function Get-LbGpuDriverFiles {
     <# Files of the host GPU driver, the way Easy-GPU-PV does it. #>
     param([Parameter(Mandatory)][string]$GpuInstancePath)
@@ -233,6 +250,14 @@ function Get-LbGpuDriverFiles {
     if ($paths.Count -eq 0) { throw "Can't find the driver files of $pnpId." }
     $stores = @($paths | Where-Object { $_ -like '*\driverstore\filerepository\*' } |
         ForEach-Object { ($_ -split '\\')[0..5] -join '\' } | Sort-Object -Unique)
+    # WMI can report a different driver package than the one the GPU's kernel service loads (leftover packages,
+    # an update waiting for a restart). The guest needs the loaded one, so also copy the service's folder.
+    $loaded = Get-LbGpuServiceStoreDir -PnpId $pnpId
+    if ($loaded -and -not ($stores | Where-Object { $_ -eq $loaded })) {
+        $wmiNames = if ($stores.Count) { ($stores | ForEach-Object { Split-Path $_ -Leaf }) -join ', ' } else { 'none' }
+        Write-LbInfo "Windows reports the driver $wmiNames, but the GPU service loads $(Split-Path $loaded -Leaf): copying that one too."
+        $stores = @($stores) + $loaded
+    }
     $files = @($paths | Where-Object { $_ -notlike '*\driverstore\*' -and $_ -notlike '*\inf\*' -and $_ -notlike '*\lxss\*' } | Sort-Object -Unique)
     [pscustomobject]@{ PnpId = $pnpId; StoreDirs = $stores; Files = $files }
 }
@@ -570,9 +595,134 @@ function Remove-LbLiteEndpoint {
 }
 
 function Get-LbBackend {
-    <# 'Hcs' (lightweight VM) or 'HyperV' (classic VM). Users created before lightweight VMs existed don't have the field. #>
+    <# 'Hcs' (lightweight VM), 'Session' (concurrent Windows user session), or 'HyperV' (classic VM). Legacy users without Backend default to HyperV. #>
     param($Instance)
     if ($Instance -and ($Instance.PSObject.Properties.Name -contains 'Backend') -and $Instance.Backend) { [string]$Instance.Backend } else { 'HyperV' }
+}
+
+function Add-LbSessionType {
+    if ('LbSession' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class LbSession {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WTS_SESSION_INFOW {
+        public int SessionId;
+        public IntPtr pWinStationName;
+        public int State;
+    }
+
+    [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool WTSEnumerateSessionsW(IntPtr hServer, int reserved, int version, out IntPtr ppSessionInfo, out int pCount);
+
+    [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool WTSQuerySessionInformationW(IntPtr hServer, int sessionId, int infoClass, out IntPtr ppBuffer, out int pBytesReturned);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    static extern bool WTSLogoffSession(IntPtr hServer, int sessionId, bool bWait);
+
+    [DllImport("wtsapi32.dll")]
+    static extern void WTSFreeMemory(IntPtr pMemory);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint WTSGetActiveConsoleSessionId();
+
+    static string GetUserName(int sessionId) {
+        IntPtr buf;
+        int bytes;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, sessionId, 5, out buf, out bytes)) return null;
+        try { return Marshal.PtrToStringUni(buf); }
+        finally { WTSFreeMemory(buf); }
+    }
+
+    public static int FindSessionId(string windowsUser) {
+        if (string.IsNullOrEmpty(windowsUser)) return 0;
+        IntPtr ptr;
+        int count;
+        if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out ptr, out count)) return -1;
+        try {
+            int size = Marshal.SizeOf(typeof(WTS_SESSION_INFOW));
+            int disconnected = 0;
+            for (int i = 0; i < count; i++) {
+                IntPtr itemPtr = new IntPtr(ptr.ToInt64() + (long)i * size);
+                WTS_SESSION_INFOW info = (WTS_SESSION_INFOW)Marshal.PtrToStructure(itemPtr, typeof(WTS_SESSION_INFOW));
+                if (info.SessionId <= 0) continue;
+                string user = GetUserName(info.SessionId);
+                if (!string.Equals(user, windowsUser, StringComparison.OrdinalIgnoreCase)) continue;
+                if (info.State == 0 || info.State == 1) return info.SessionId;
+                if (info.State == 4) disconnected = info.SessionId;
+            }
+            return disconnected;
+        } finally { WTSFreeMemory(ptr); }
+    }
+
+    public static int LogoffNonConsole(int sessionId) {
+        if (sessionId <= 0) return 0;
+        uint console = WTSGetActiveConsoleSessionId();
+        if (console != 0xFFFFFFFF && (uint)sessionId == console) return -2;
+        if (WTSLogoffSession(IntPtr.Zero, sessionId, false)) return 0;
+        int err = Marshal.GetLastWin32Error();
+        return (err == 7022 || err == 2) ? 0 : err;
+    }
+}
+'@
+}
+
+function Get-LbSessionState {
+    <# State of a concurrent Windows user session (Backend = 'Session'): 'Running', 'Off', or 'Unknown', plus SessionId. #>
+    param([string]$WindowsUser)
+    if (-not $WindowsUser) { return [pscustomobject]@{ State = 'Unknown'; SessionId = $null } }
+    Add-LbSessionType
+    $sid = [LbSession]::FindSessionId($WindowsUser)
+    if ($sid -lt 0) { return [pscustomobject]@{ State = 'Unknown'; SessionId = $null } }
+    if ($sid -gt 0) { return [pscustomobject]@{ State = 'Running'; SessionId = $sid } }
+    [pscustomobject]@{ State = 'Off'; SessionId = $null }
+}
+
+function Stop-LbSession {
+    <# Stops a Session instance: kills its isolated Sunshine and RDP helper (verifying process names), logs off its non-console session, and clears runtime.json. #>
+    param($Instance)
+    Add-LbSessionType
+    $dir = Get-LbInstanceDir $Instance.Name
+    $rtFile = Join-Path $dir 'runtime.json'
+    $rt = $null
+    if (Test-Path -LiteralPath $rtFile) {
+        try { $rt = Get-Content -LiteralPath $rtFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+    }
+    $st = Get-LbSessionState $Instance.WindowsUser
+    $sid = if ($st.SessionId) { [int]$st.SessionId } elseif ($rt -and $rt.PSObject.Properties.Name -contains 'SessionId' -and $rt.SessionId) { [int]$rt.SessionId } else { 0 }
+
+    if ($rt -and $rt.PSObject.Properties.Name -contains 'SunshinePid' -and $rt.SunshinePid) {
+        $p = Get-Process -Id ([int]$rt.SunshinePid) -ErrorAction SilentlyContinue
+        if ($p -and $p.ProcessName -eq 'sunshine') { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    }
+    if ($sid -gt 0) {
+        Get-Process -Name 'sunshine' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+    if ($rt -and $rt.PSObject.Properties.Name -contains 'RdpPid' -and $rt.RdpPid) {
+        $p = Get-Process -Id ([int]$rt.RdpPid) -ErrorAction SilentlyContinue
+        if ($p -and $p.ProcessName -in 'LumenBox', 'LumenBox.Service') { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    }
+
+    $latest = Get-LbSessionState $Instance.WindowsUser
+    $logoffSid = if ($latest.SessionId) { [int]$latest.SessionId } else { $sid }
+    if ($logoffSid -gt 0) {
+        $rc = [LbSession]::LogoffNonConsole($logoffSid)
+        if ($rc -eq -2) {
+            Write-Warning "Refusing to log off session $logoffSid for '$($Instance.Name)' because it is the active console session."
+        } elseif ($rc -ne 0) {
+            Write-Warning "WTSLogoffSession($logoffSid) returned Win32 error $rc."
+        } else {
+            for ($t = 0; $t -lt 15; $t++) {
+                if ((Get-LbSessionState $Instance.WindowsUser).State -eq 'Off') { break }
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    }
+    Remove-Item -LiteralPath $rtFile -Force -ErrorAction SilentlyContinue
 }
 
 function Get-LbLiteProcessSuffix { param($Instance) "LumenBox-$($Instance.Name)" }
@@ -768,14 +918,14 @@ function Stop-LbLiteVm {
 function Test-LumenBoxHost {
     <#
         Checks whether this PC can use LumenBox. Returns a list of problems as text (empty = all good).
-        No cambia nada.
+        Changes nothing.
     #>
     [CmdletBinding()] param()
     $issues = New-Object Collections.Generic.List[string]
     $os = Get-CimInstance Win32_OperatingSystem
     if ([int]$os.BuildNumber -lt 22000) { $issues.Add("Windows 11 is required (this PC has build $($os.BuildNumber)).") }
     $sku = [int]$os.OperatingSystemSKU
-    # 98-101 = Home (Core, CoreN, CoreSingleLanguage, CoreCountrySpecific): no tienen Hyper-V.
+    # 98-101 = Home (Core, CoreN, CoreSingleLanguage, CoreCountrySpecific): don't have Hyper-V.
     if ($sku -in 98, 99, 100, 101) { $issues.Add('Windows Home doesn''t have Hyper-V. Windows 11 Pro, Education or Enterprise is required.') }
     foreach ($s in 'vmcompute', 'hns', 'vmms') {
         $svc = Get-Service $s -ErrorAction SilentlyContinue
@@ -817,19 +967,30 @@ function Uninstall-LumenBoxHost {
         $net = Get-LbLiteNetwork
         if ($net) { Write-LbInfo "Deleting the network '$($c.LiteNetworkName)'..."; [LbHcn]::DeleteNetwork([guid]$net.ID) }
     } catch { Write-Warning "I couldn't delete the VM network: $(Get-LbErrorText $_)" }
-    Get-VMSwitch -Name $c.SwitchName -ErrorAction SilentlyContinue | Remove-VMSwitch -Force -ErrorAction SilentlyContinue
-    Get-NetNat -Name $c.NatName -ErrorAction SilentlyContinue | Remove-NetNat -Confirm:$false -ErrorAction SilentlyContinue
+    if (Get-Command Get-VMSwitch -ErrorAction SilentlyContinue) {
+        Get-VMSwitch -Name $c.SwitchName -ErrorAction SilentlyContinue | Remove-VMSwitch -Force -ErrorAction SilentlyContinue
+    }
+    if (Get-Command Get-NetNat -ErrorAction SilentlyContinue) {
+        Get-NetNat -Name $c.NatName -ErrorAction SilentlyContinue | Remove-NetNat -Confirm:$false -ErrorAction SilentlyContinue
+    }
     Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LumenBox*' -or $_.Group -like 'LumenBox*' } |
         Remove-NetFirewallRule -ErrorAction SilentlyContinue
     if (Test-Path $p.ZygoteVhd) {
-        if ((Get-VHD -Path $p.ZygoteVhd -ErrorAction SilentlyContinue).Attached) { Dismount-VHD -Path $p.ZygoteVhd -ErrorAction SilentlyContinue }
+        if ((Get-Command Get-VHD -ErrorAction SilentlyContinue) -and (Get-VHD -Path $p.ZygoteVhd -ErrorAction SilentlyContinue).Attached) {
+            Dismount-VHD -Path $p.ZygoteVhd -ErrorAction SilentlyContinue
+        }
         Set-ItemProperty $p.ZygoteVhd -Name IsReadOnly -Value $false
     }
     foreach ($d in $p.Zygote, $p.Instances, $p.Logs) { if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }
     # Only what LumenBox creates: the data folder may be one the user also keeps other things in (even a drive's root).
-    foreach ($n in 'templates', 'library', 'warp', 'tmp', 'app-settings.json', 'webpanel.json') {
+    foreach ($n in 'templates', 'library', 'warp', 'tmp', 'session-sunshine', 'app-settings.json', 'webpanel.json', 'gamepads.json') {
         $f = Join-Path $p.Root $n
         if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\steam.exe'
+    $dbg = (Get-ItemProperty -Path $ifeo -Name Debugger -ErrorAction SilentlyContinue).Debugger
+    if ($dbg -and $dbg -like '*LumenBox.exe*') {
+        Remove-ItemProperty -Path $ifeo -Name Debugger -ErrorAction SilentlyContinue
     }
     # The folder itself only if nothing else is left in it (the ISO folder counts only when it is empty).
     if (-not (Get-ChildItem $p.Iso -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $p.Iso -Force -ErrorAction SilentlyContinue }
@@ -908,7 +1069,7 @@ function Initialize-LbHyperVNetwork {
 }
 
 # =====================================================================
-#  Discos
+#  Disks
 # =====================================================================
 
 function Get-LbDriveLetter {
@@ -1060,7 +1221,7 @@ function Install-LumenBoxAudio {
 }
 
 # =====================================================================
-#  Zygote (imagen base)
+#  Zygote (base image)
 # =====================================================================
 
 function Invoke-LbNative {
@@ -1360,7 +1521,7 @@ function New-LumenBoxZygote {
     if (-not (Test-Path (Join-Path $vdd 'MttVDD.inf'))) { throw "The Virtual Display Driver is missing in $vdd." }
 
     if (Test-Path $p.ZygoteVhd) {
-        if (@(Get-LbAllInstances).Count -gt 0) { throw 'The Zygote can''t be touched while isolated users exist: their disks depend on it.' }
+        if (@(Get-LbAllInstances | Where-Object { (Get-LbBackend $_) -ne 'Session' }).Count -gt 0) { throw 'The Zygote can''t be touched while VM users exist: their disks depend on it.' }
         if ((Test-Path $p.ZygoteInfo) -and -not $Force) { throw 'A Zygote already exists. Use -Force to redo it.' }
         if (-not (Test-Path $p.ZygoteInfo) -and -not ($Force -or $Resume)) { throw 'There is a half-made Zygote. Use -Resume to finish it or -Force to redo it.' }
     }
@@ -1429,7 +1590,7 @@ function New-LumenBoxZygote {
         GpuDriverDirs = @($driver.StoreDirs | ForEach-Object { Split-Path $_ -Leaf })
     }
     if ($InputLocale) { $info.InputLocale = $InputLocale.ToUpper() }
-    $info | ConvertTo-Json | Set-Content -Path $p.ZygoteInfo -Encoding UTF8
+    [IO.File]::WriteAllText($p.ZygoteInfo, ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
     Write-LbInfo 'Zygote ready.'
 }
 
@@ -1503,7 +1664,7 @@ function Read-LbInstance {
     param([string]$Name)
     $f = Join-Path (Get-LbInstanceDir $Name) 'instance.json'
     if (-not (Test-Path $f)) { throw "The isolated user '$Name' doesn't exist." }
-    Get-Content $f -Raw | ConvertFrom-Json
+    Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
 function Save-LbInstance {
@@ -1512,7 +1673,7 @@ function Save-LbInstance {
     New-Item -ItemType Directory -Force $dir | Out-Null
     $file = Join-Path $dir 'instance.json'
     $isNew = -not (Test-Path $file)
-    $Instance | ConvertTo-Json -Depth 5 | Set-Content -Path $file -Encoding UTF8
+    [IO.File]::WriteAllText($file, ($Instance | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
     if ($isNew) { Protect-LbInstanceFile $file }
 }
 
@@ -1534,7 +1695,10 @@ function Get-LbAllInstances {
     if (-not (Test-Path $root)) { return }
     foreach ($d in Get-ChildItem $root -Directory) {
         $f = Join-Path $d.FullName 'instance.json'
-        if (Test-Path $f) { Get-Content $f -Raw | ConvertFrom-Json }
+        if (Test-Path $f) {
+            try { Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json }
+            catch { Write-Warning "Could not read ${f}: $($_.Exception.Message)" }
+        }
     }
 }
 
@@ -1555,7 +1719,7 @@ function Get-LbUnattend {
     # (the app's service) would not be the PC owner's.
     $keyboard = (Get-LumenBoxConfig).InputLocale
     if (-not $keyboard -and (Test-Path (Get-LbPaths).ZygoteInfo)) {
-        $z = Get-Content (Get-LbPaths).ZygoteInfo -Raw | ConvertFrom-Json
+        $z = Get-Content (Get-LbPaths).ZygoteInfo -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($z.PSObject.Properties.Name -contains 'InputLocale') { $keyboard = $z.InputLocale }
     }
     if (-not $keyboard) { try { $keyboard = @((Get-WinUserLanguageList)[0].InputMethodTips)[0] } catch { } }
@@ -1563,13 +1727,13 @@ function Get-LbUnattend {
     $computer = Get-LbGuestComputerName $Instance
     $xml = [IO.File]::ReadAllText((Join-Path $script:Templates 'unattend.xml'), [Text.Encoding]::UTF8)
     $values = @{
-        '{{COMPUTERNAME}}' = $computer
-        '{{TIMEZONE}}'     = (Get-TimeZone).Id
-        '{{LANGUAGE}}'     = $Language
-        '{{INPUTLOCALE}}'  = $keyboard
-        '{{USERNAME}}'     = $Instance.UserName
+        '{{COMPUTERNAME}}' = [Security.SecurityElement]::Escape($computer)
+        '{{TIMEZONE}}'     = [Security.SecurityElement]::Escape((Get-TimeZone).Id)
+        '{{LANGUAGE}}'     = [Security.SecurityElement]::Escape($Language)
+        '{{INPUTLOCALE}}'  = [Security.SecurityElement]::Escape($keyboard)
+        '{{USERNAME}}'     = [Security.SecurityElement]::Escape($Instance.UserName)
         '{{PASSWORD}}'     = [Security.SecurityElement]::Escape($Password)
-        '{{ADMINGROUP}}'   = Get-LbAdminGroupName $Language
+        '{{ADMINGROUP}}'   = [Security.SecurityElement]::Escape((Get-LbAdminGroupName $Language))
     }
     foreach ($k in $values.Keys) { $xml = $xml.Replace($k, $values[$k]) }
     $xml
@@ -1588,7 +1752,7 @@ function Write-LbInstanceIdentity {
         $utf8 = New-Object Text.UTF8Encoding($false)
         New-Item -ItemType Directory -Force "$W\LumenBox" | Out-Null
         if (-not $CloneId) {
-            $zygote = Get-Content (Get-LbPaths).ZygoteInfo -Raw | ConvertFrom-Json
+            $zygote = Get-Content (Get-LbPaths).ZygoteInfo -Raw -Encoding UTF8 | ConvertFrom-Json
             New-Item -ItemType Directory -Force "$W\Windows\Panther" | Out-Null
             [IO.File]::WriteAllText("$W\Windows\Panther\unattend.xml", (Get-LbUnattend -Instance $Instance -Password $userPassword -Language $zygote.Language), $utf8)
         }
@@ -1684,6 +1848,7 @@ function Resize-LumenBoxDisk {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidateRange(32, 4096)][int]$SizeGB)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -eq 'Session') { throw "'$Name' is a Windows user session: disk resize is only available for virtual machines." }
     Assert-LbInstanceOff $i
     $vhd = Join-Path (Get-LbInstanceDir $Name) 'disk.vhdx'
     $info = Set-LbWindowsDiskSize -VhdPath $vhd -SizeGB $SizeGB -GrowOnly
@@ -1702,12 +1867,14 @@ function Set-LumenBoxPort {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidateRange(1030, 49100)][int]$Port)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
-    if ((Get-LbBackend $i) -ne 'Hcs') { throw "'$Name' is a classic VM: changing the port is only available for light VMs." }
+    $backend = Get-LbBackend $i
+    if ($backend -eq 'Session') { throw "'$Name' is a Windows user session: change its port from the LumenBox app or service." }
+    if ($backend -ne 'Hcs') { throw "'$Name' is a classic VM: changing the port is only available for light VMs." }
     Assert-LbInstanceOff $i
     $old = [int]$i.Port
     if ($Port -eq $old) { Write-LbInfo "'$Name' already uses port $Port."; return }
     $others = @(Get-LbAllInstances | Where-Object { $_.Name -ne $Name })
-    $reserved = @($others | ForEach-Object { [int]$_.Port }) + @(Get-LbForeignBasePorts)
+    $reserved = @($others | Where-Object { $_.Port } | ForEach-Object { [int]$_.Port }) + @(Get-LbForeignBasePorts)
     if (-not (Test-LbPortFree -BasePort $Port -ReservedBases $reserved)) {
         throw "Port $Port is not free: one of its ports ($($Port - 5) to $($Port + 21)) is used by another program or user, or falls in a range reserved by Windows."
     }
@@ -1717,7 +1884,7 @@ function Set-LumenBoxPort {
     try {
         $f = "$W\LumenBox\instance.json"
         if (-not (Test-Path $f)) { throw "Can't find $f inside its disk." }
-        $g = Get-Content $f -Raw | ConvertFrom-Json
+        $g = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
         $g.Port = $Port
         [IO.File]::WriteAllText($f, ($g | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
     }
@@ -1741,6 +1908,7 @@ function Set-LumenBoxResources {
     )
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -eq 'Session') { throw "'$Name' is a Windows user session: RAM and CPU limits only apply to virtual machines." }
     Assert-LbInstanceOff $i
     $hostCpus = [Environment]::ProcessorCount
     if ($Cpu -gt $hostCpus) { throw "The PC has $hostCpus CPUs: it can't be given $Cpu." }
@@ -1816,10 +1984,19 @@ function Add-LbInstancePorts {
 
 function Remove-LbInstancePorts {
     param($Instance)
+    if ((Get-LbBackend $Instance) -eq 'Session') {
+        foreach ($proto in 'TCP', 'UDP') {
+            Get-NetFirewallRule -DisplayName "LumenBox Session $($Instance.Name) $proto" -ErrorAction SilentlyContinue |
+                Remove-NetFirewallRule -ErrorAction SilentlyContinue
+        }
+        return
+    }
     $c = Get-LumenBoxConfig
-    Get-NetNatStaticMapping -NatName $c.NatName -ErrorAction SilentlyContinue |
-        Where-Object { $_.InternalIPAddress -eq $Instance.Ip } |
-        Remove-NetNatStaticMapping -Confirm:$false -ErrorAction SilentlyContinue
+    if (Get-Command Get-NetNatStaticMapping -ErrorAction SilentlyContinue) {
+        Get-NetNatStaticMapping -NatName $c.NatName -ErrorAction SilentlyContinue |
+            Where-Object { $_.InternalIPAddress -eq $Instance.Ip } |
+            Remove-NetNatStaticMapping -Confirm:$false -ErrorAction SilentlyContinue
+    }
     Get-NetFirewallRule -Group 'LumenBox' -ErrorAction SilentlyContinue |
         Where-Object { $_.DisplayName -like "LumenBox $($Instance.Name) *" } |
         Remove-NetFirewallRule -ErrorAction SilentlyContinue
@@ -1885,17 +2062,19 @@ function New-LumenBox {
     # Two users created at the same time (different processes) would pick the same IP and ports: picking them and
     # saving instance.json run under a system-wide mutex.
     $alloc = New-Object Threading.Mutex($false, 'Global\LumenBoxAllocate')
-    try { [void]$alloc.WaitOne([TimeSpan]::FromMinutes(2)) } catch [Threading.AbandonedMutexException] { }
+    $acquired = $false
+    try { $acquired = $alloc.WaitOne([TimeSpan]::FromMinutes(2)) } catch [Threading.AbandonedMutexException] { $acquired = $true }
+    if (-not $acquired) { $alloc.Dispose(); throw 'Timed out waiting for another user creation to finish.' }
     try {
     if (Test-Path (Join-Path (Get-LbInstanceDir $Name) 'instance.json')) { throw "The isolated user '$Name' already exists." }
     $others = @(Get-LbAllInstances)
     $netPrefix = if ($hcs) { $c.LiteNetworkPrefix } else { $c.NetworkPrefix }
-    $usedIps = @($others | ForEach-Object { $_.Ip })
+    $usedIps = @($others | Where-Object { $_.Ip } | ForEach-Object { $_.Ip })
     $octet = [int]$c.FirstHostOctet
     while ($usedIps -contains "$netPrefix.$octet") { $octet++ }
     if ($octet -gt 250) { throw 'There are no free IPs left on the isolated users network.' }
 
-    $reserved = @($others | ForEach-Object { [int]$_.Port }) + @(Get-LbForeignBasePorts)
+    $reserved = @($others | Where-Object { $_.Port } | ForEach-Object { [int]$_.Port }) + @(Get-LbForeignBasePorts)
     if ($Port) {
         if (-not (Test-LbPortFree -BasePort $Port -ReservedBases $reserved)) { throw "Port $Port (or one of its neighbors) is not free, or falls in the range Hyper-V reserves." }
     } else {
@@ -1906,11 +2085,13 @@ function New-LumenBox {
         }
     }
 
-    $macs = @($others | ForEach-Object { ([string]$_.Mac) -replace '[-:]', '' }) +
-            @(Get-VMNetworkAdapter -All -ErrorAction SilentlyContinue | ForEach-Object { $_.MacAddress })
+    $vmMacs = if (Get-Command Get-VMNetworkAdapter -ErrorAction SilentlyContinue) {
+        @(Get-VMNetworkAdapter -All -ErrorAction SilentlyContinue | ForEach-Object { $_.MacAddress })
+    } else { @() }
+    $macs = @($others | Where-Object { $_.Mac } | ForEach-Object { ([string]$_.Mac) -replace '[-:]', '' }) + $vmMacs
     do { $mac = '00155D' + ((1..3 | ForEach-Object { '{0:X2}' -f (Get-Random -Maximum 256) }) -join '') } while ($macs -contains $mac)
 
-    $zinfo = Get-Content $p.ZygoteInfo -Raw | ConvertFrom-Json
+    $zinfo = Get-Content $p.ZygoteInfo -Raw -Encoding UTF8 | ConvertFrom-Json
     $fields = [ordered]@{ Name = $Name; Backend = $Backend }
     if ($hcs) { $fields.VmId = [guid]::NewGuid().ToString(); $fields.EndpointId = [guid]::NewGuid().ToString() }
     else { $fields.VMName = $vmName; $fields.GpuPercent = $GpuPercent }
@@ -1951,7 +2132,7 @@ function New-LumenBox {
         Write-LbInfo "Its disk goes on ${Drive}: ($target)."
     }
     Save-LbInstance $inst
-    } finally { try { $alloc.ReleaseMutex() } catch { }; $alloc.Dispose() }
+    } finally { if ($acquired) { try { $alloc.ReleaseMutex() } catch { } }; $alloc.Dispose() }
     try {
         if ($hcs) {
             Write-LbInfo "Creating its connection to the network '$($c.LiteNetworkName)': IP $($inst.Ip) and ports $($Port - 5)-$($Port + 21) forwarded..."
@@ -2014,34 +2195,45 @@ function Get-LumenBox {
     $list = if ($Name) { @(Read-LbInstance $Name) } else { @(Get-LbAllInstances) }
     $lan = @(Get-LbHostLanIPs)
     foreach ($i in $list) {
-        $hcs = (Get-LbBackend $i) -eq 'Hcs'
+        $backend = Get-LbBackend $i
+        $hcs = $backend -eq 'Hcs'
+        $isSession = $backend -eq 'Session'
         $state = '?'
         $ramUse = $null
         if ($hcs) {
             try { $state = Get-LbLiteVmState $i.VmId } catch { Write-Verbose (Get-LbErrorText $_) }
             $proc = Get-LbLiteProcess $i
             if ($proc) { $ramUse = [math]::Round($proc.WorkingSet64 / 1GB, 1) } elseif ($state -eq 'Off') { $ramUse = 0 }
+        } elseif ($isSession) {
+            $st = Get-LbSessionState $i.WindowsUser
+            $state = $st.State
+            if ($st.SessionId) {
+                $bytes = (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $st.SessionId } | Measure-Object WorkingSet64 -Sum).Sum
+                if ($null -ne $bytes) { $ramUse = [math]::Round([double]$bytes / 1GB, 1) }
+            } elseif ($state -eq 'Off') { $ramUse = 0 }
         } else {
             try {
-                $vm = Get-VM -Name $i.VMName -ErrorAction Stop
-                $state = [string]$vm.State
-                $ramUse = [math]::Round($vm.MemoryAssigned / 1GB, 1)
+                if (Get-Command Get-VM -ErrorAction SilentlyContinue) {
+                    $vm = Get-VM -Name $i.VMName -ErrorAction Stop
+                    $state = [string]$vm.State
+                    $ramUse = [math]::Round($vm.MemoryAssigned / 1GB, 1)
+                } else { $state = 'No Hyper-V' }
             } catch { if ($_.Exception.Message -match 'encontr|find') { $state = 'No VM' } }
         }
         $sunshine = '-'
-        if (Test-LbTcp $i.Ip $i.Port 600) { $sunshine = 'Listening' }
+        if ($i.Ip -and $i.Port -and (Test-LbTcp $i.Ip ([int]$i.Port) 600)) { $sunshine = 'Listening' }
         [pscustomobject][ordered]@{
-            Name       = $i.Name
-            Type       = if ($hcs) { 'Light' } else { 'Hyper-V' }
-            State      = $state
-            Sunshine   = $sunshine
-            IP         = $i.Ip
-            Port       = $i.Port
-            Moonlight  = (($lan | ForEach-Object { "$($_):$($i.Port)" }) -join ', ')
-            RAM_GB     = $i.MemoryGB
+            Name        = $i.Name
+            Type        = if ($hcs) { 'Light' } elseif ($isSession) { 'Session' } else { 'Hyper-V' }
+            State       = $state
+            Sunshine    = $sunshine
+            IP          = $i.Ip
+            Port        = $i.Port
+            Moonlight   = (($lan | ForEach-Object { "$($_):$($i.Port)" }) -join ', ')
+            RAM_GB      = if ($isSession) { $null } else { $i.MemoryGB }
             RAM_used_GB = $ramUse
-            CPU        = $i.Cpu
-            GPU        = if ($hcs) { 'shared' } else { "$($i.GpuPercent)%" }
+            CPU         = if ($isSession) { $null } else { $i.Cpu }
+            GPU         = if ($hcs) { 'shared' } elseif ($isSession) { 'host' } else { "$($i.GpuPercent)%" }
         }
     }
 }
@@ -2054,7 +2246,9 @@ function Get-LbRemoteTarget {
             to touch TrustedHosts on the host; the guest certificate is self-signed and it is only reached through the internal network.
     #>
     param($Instance)
-    if ((Get-LbBackend $Instance) -eq 'Hcs') {
+    $backend = Get-LbBackend $Instance
+    if ($backend -eq 'Session') { throw "'$($Instance.Name)' is a Windows user session, not a virtual machine." }
+    if ($backend -eq 'Hcs') {
         @{ ComputerName = $Instance.Ip; Port = 5986; UseSSL = $true
            SessionOption = (New-PSSessionOption -SkipCACheck -SkipCNCheck -SkipRevocationCheck -OpenTimeout 15000) }
     } else { @{ VMName = $Instance.VMName } }
@@ -2096,7 +2290,9 @@ function Start-LumenBox {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [switch]$Wait, [int]$TimeoutMinutes = 25)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
-    if ((Get-LbBackend $i) -eq 'Hcs') {
+    $backend = Get-LbBackend $i
+    if ($backend -eq 'Session') { throw "'$Name' is a Windows user session: start it from the LumenBox app or service." }
+    if ($backend -eq 'Hcs') {
         $mode = Start-LbLiteVm -Instance $i
         if ($mode) {
             $gpu = if ($mode -eq 'List') { 'only the chosen GPU' } else { 'all the host GPUs' }
@@ -2113,7 +2309,9 @@ function Stop-LumenBox {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [switch]$TurnOff)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
-    if ((Get-LbBackend $i) -eq 'Hcs') { Stop-LbLiteVm -Instance $i -TurnOff:$TurnOff }
+    $backend = Get-LbBackend $i
+    if ($backend -eq 'Session') { Stop-LbSession -Instance $i }
+    elseif ($backend -eq 'Hcs') { Stop-LbLiteVm -Instance $i -TurnOff:$TurnOff }
     elseif ($TurnOff) { Stop-VM -Name $i.VMName -TurnOff -Force }
     else { Stop-VM -Name $i.VMName -Force }
     Write-LbInfo "'$Name' is off."
@@ -2125,6 +2323,7 @@ function Reset-LumenBox {
     param([Parameter(Mandatory)][string]$Name, [switch]$Force)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -eq 'Session') { throw "'$Name' is a Windows user session: reset is only available for virtual machines." }
     if (-not ($Force -or $PSCmdlet.ShouldProcess($Name, 'Delete all its data and reset it to factory state'))) { return }
     if ((Get-LbBackend $i) -eq 'Hcs') {
         # The lightweight VM gets permission on the new disk when it starts (HcsGrantVmAccess).
@@ -2172,12 +2371,25 @@ function Remove-LumenBox {
             try { Stop-LbLiteVm -Instance $i -TurnOff } catch { Write-Warning "I couldn't shut down its light VM: $(Get-LbErrorText $_)" }
         }
         Remove-LbLiteEndpoint $i.EndpointId
+    } elseif ($i -and (Get-LbBackend $i) -eq 'Session') {
+        try { Stop-LbSession -Instance $i } catch { Write-Warning "I couldn't stop session '$Name': $(Get-LbErrorText $_)" }
+        if ($i.PSObject.Properties.Name -contains 'ManagedWindowsUser' -and $i.ManagedWindowsUser -eq $true -and $i.WindowsUser) {
+            try {
+                if (Get-Command Remove-LocalUser -ErrorAction SilentlyContinue) {
+                    Remove-LocalUser -Name ([string]$i.WindowsUser) -ErrorAction Stop
+                } else {
+                    & net.exe user ([string]$i.WindowsUser) /delete 2>&1 | Out-Null
+                }
+            } catch { Write-Warning "I couldn't delete the managed Windows account '$($i.WindowsUser)': $(Get-LbErrorText $_)" }
+        }
     } else {
-        $vmName = if ($i) { $i.VMName } else { "LumenBox-$Name" }
-        $vm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
-        if ($vm) {
-            if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
-            Remove-VM -VM $vm -Force
+        $vmName = if ($i -and $i.PSObject.Properties.Name -contains 'VMName' -and $i.VMName) { $i.VMName } else { "LumenBox-$Name" }
+        if (Get-Command Get-VM -ErrorAction SilentlyContinue) {
+            $vm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
+            if ($vm) {
+                if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+                Remove-VM -VM $vm -Force
+            }
         }
     }
     if ($i) { Remove-LbInstancePorts -Instance $i }
@@ -2185,6 +2397,12 @@ function Remove-LumenBox {
     $target = Get-LbInstanceTarget $Name
     # Right after the VM shuts down, its process can take a moment to release the disk.
     $real = if ($target) { $target } else { $dir }
+    $steamSub = Join-Path $real 'steam'
+    if (Test-Path -LiteralPath $steamSub) {
+        Get-ChildItem -LiteralPath $steamSub -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
+            ForEach-Object { Remove-LbJunction $_.FullName }
+    }
     for ($t = 0; (Test-Path -LiteralPath $real) -and $t -lt 15; $t++) {
         try { Remove-Item -LiteralPath $real -Recurse -Force -ErrorAction Stop } catch { if ($t -eq 14) { throw } ; Start-Sleep -Seconds 2 }
     }
@@ -2257,12 +2475,13 @@ function Get-LumenBoxCredential {
     <# Accounts of an isolated user (Windows and its Sunshine web UI). #>
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
     $i = Read-LbInstance $Name
+    $winUser = if ((Get-LbBackend $i) -eq 'Session') { $i.WindowsUser } else { $i.UserName }
     [pscustomobject]@{
-        WindowsUser     = $i.UserName
-        WindowsPassword = Unprotect-LbSecret $i.UserPassword
-        SunshineUser    = $i.SunshineUser
+        WindowsUser      = $winUser
+        WindowsPassword  = Unprotect-LbSecret $i.UserPassword
+        SunshineUser     = $i.SunshineUser
         SunshinePassword = Unprotect-LbSecret $i.SunshinePassword
-        SunshineWebUI   = "https://$($i.Ip):$($i.Port + 1)"
+        SunshineWebUI    = "https://$($i.Ip):$($i.Port + 1)"
     }
 }
 
@@ -2304,7 +2523,8 @@ function Get-LbRescueKey {
         if ($k -match '^[0-9a-f]{64}$') { return $k }
     }
     $bytes = New-Object byte[] 32
-    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
     $k = -join ($bytes | ForEach-Object { $_.ToString('x2') })
     [IO.File]::WriteAllText($f, $k, (New-Object Text.ASCIIEncoding))
     $k
@@ -2448,7 +2668,17 @@ function Invoke-LbSunshineApi {
     try { Invoke-RestMethod @p }
     catch [Net.WebException] {
         $resp = $_.Exception.Response
-        $txt = if ($resp) { (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } else { '' }
+        $txt = ''
+        if ($resp) {
+            try {
+                $stream = $resp.GetResponseStream()
+                if ($stream) {
+                    $sr = New-Object IO.StreamReader($stream)
+                    try { $txt = $sr.ReadToEnd() } finally { $sr.Dispose() }
+                }
+            } catch { }
+            finally { try { $resp.Close() } catch { } }
+        }
         throw "Sunshine ($Method /api/$Path): $($_.Exception.Message) $txt".Trim()
     }
 }
@@ -2469,7 +2699,7 @@ function Connect-LumenBox {
     $i = Read-LbInstance $Name
     $body = [ordered]@{ pin = $Pin; name = $ClientName }
     $pending = $null
-    try { $pending = Invoke-LbSunshineApi -Instance $i -Path 'pin' } catch { Write-Verbose $_ }   # Sunshine anterior a 2026: no existe
+    try { $pending = Invoke-LbSunshineApi -Instance $i -Path 'pin' } catch { Write-Verbose $_ }   # Sunshine prior to 2026: endpoint does not exist
     if ($PairingId) {
         $body = [ordered]@{ pairing_id = $PairingId.ToLower(); pin = $Pin; name = $ClientName }
     } elseif ($pending -and ($pending.PSObject.Properties.Name -contains 'pairings')) {
@@ -2492,6 +2722,7 @@ function Update-LumenBoxGpuDriver {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -eq 'Session') { throw "'$Name' is a Windows user session: it already uses the host GPU driver directly." }
     Assert-LbInstanceOff $i
     $driver = Get-LbGpuDriverFiles -GpuInstancePath (Get-LbPartitionableGpu).Name
     $vhd = Join-Path (Get-LbInstanceDir $Name) 'disk.vhdx'
@@ -2508,6 +2739,7 @@ function Update-LumenBoxGuest {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -eq 'Session') { throw "'$Name' is a Windows user session: guest scripts only apply to virtual machines." }
     Assert-LbInstanceOff $i
     $vhd = Join-Path (Get-LbInstanceDir $Name) 'disk.vhdx'
     $W = Mount-LbWindowsVhd -VhdPath $vhd
@@ -2538,7 +2770,9 @@ function Optimize-LumenBoxMemory {
     Add-LbHcsType
     $list = if ($Name) { @(Read-LbInstance $Name) } else { @(Get-LbAllInstances | Where-Object { (Get-LbBackend $_) -eq 'Hcs' }) }
     foreach ($i in $list) {
-        if ((Get-LbBackend $i) -ne 'Hcs') { Write-Warning "'$($i.Name)' is a classic VM: its whole RAM is reserved while it is on."; continue }
+        $backend = Get-LbBackend $i
+        if ($backend -eq 'Session') { Write-Warning "'$($i.Name)' is a Windows user session: memory optimization only applies to light VMs."; continue }
+        if ($backend -ne 'Hcs') { Write-Warning "'$($i.Name)' is a classic VM: its whole RAM is reserved while it is on."; continue }
         $id = [string]$i.VmId
         if ((Get-LbLiteVmState $id) -ne 'Running') { if ($Name) { Write-Warning "'$($i.Name)' is off." }; continue }
         $p = Get-LbLiteProcess $i
@@ -2597,14 +2831,14 @@ function Get-LumenBoxWarp {
     [CmdletBinding()] param()
     $f = Get-LbWarpFile
     if (-not (Test-Path $f)) { return $null }
-    $w = Get-Content $f -Raw | ConvertFrom-Json
+    $w = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
     [pscustomobject]@{ Organization = $w.Organization; ClientId = $w.ClientId; HasSecret = [bool]$w.ClientSecret }
 }
 
 function Get-LbWarpSecretConfig {
     $f = Get-LbWarpFile
     if (-not (Test-Path $f)) { throw 'Cloudflare WARP is not set up (Set-LumenBoxWarp): the Zero Trust organization and its service token.' }
-    $w = Get-Content $f -Raw | ConvertFrom-Json
+    $w = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
     [pscustomobject]@{ Organization = $w.Organization; ClientId = $w.ClientId; ClientSecret = (Unprotect-LbSecret $w.ClientSecret) }
 }
 
@@ -2622,7 +2856,7 @@ function Set-LumenBoxWarp {
     )
     Assert-LbAdmin
     if ($FromFile) {
-        $t = Get-Content -LiteralPath $FromFile -Raw | ConvertFrom-Json
+        $t = Get-Content -LiteralPath $FromFile -Raw -Encoding UTF8 | ConvertFrom-Json
         $Organization = $t.organization; $ClientId = $t.auth_client_id; $ClientSecret = $t.auth_client_secret
         if ($Organization -notmatch '^[a-z0-9-]{3,63}$' -or $ClientId -notmatch '^[0-9a-f]{32}\.access$' -or -not $ClientSecret) { throw "$FromFile doesn't have a valid WARP token." }
     }
@@ -2699,8 +2933,11 @@ function Enable-LumenBoxRemote {
             }
             # Managed configuration: organization and service token (no sign-in), always connected and without the welcome screen.
             # It goes after installing: the installer rewrites mdm.xml with only the organization.
-            $xml = "<dict>`n  <key>organization</key>`n  <string>$org</string>`n  <key>auth_client_id</key>`n  <string>$id</string>`n" +
-                   "  <key>auth_client_secret</key>`n  <string>$secret</string>`n  <key>auto_connect</key>`n  <integer>1</integer>`n" +
+            $xOrg = [Security.SecurityElement]::Escape([string]$org)
+            $xId = [Security.SecurityElement]::Escape([string]$id)
+            $xSec = [Security.SecurityElement]::Escape([string]$secret)
+            $xml = "<dict>`n  <key>organization</key>`n  <string>$xOrg</string>`n  <key>auth_client_id</key>`n  <string>$xId</string>`n" +
+                   "  <key>auth_client_secret</key>`n  <string>$xSec</string>`n  <key>auto_connect</key>`n  <integer>1</integer>`n" +
                    "  <key>onboarding</key>`n  <false/>`n</dict>`n"
             $mdm = Join-Path $env:ProgramData 'Cloudflare\mdm.xml'
             New-Item -ItemType Directory -Force (Split-Path $mdm) | Out-Null
@@ -2762,6 +2999,7 @@ function Disable-LumenBoxRemote {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Playing from outside is only available for light VMs.' }
     if ((Get-LbLiteVmState $i.VmId) -ne 'Running') { throw "'$Name' is off: start it first." }
     Invoke-LumenBoxCommand -Name $Name -ScriptBlock {
         $p = Get-CimInstance Win32_Product -Filter "Name LIKE 'Cloudflare%'" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -2777,7 +3015,10 @@ function Disable-LumenBoxRemote {
 
 function Assert-LbInstanceOff {
     param($Instance)
-    $state = if ((Get-LbBackend $Instance) -eq 'Hcs') { Get-LbLiteVmState $Instance.VmId } else { [string](Get-VM -Name $Instance.VMName).State }
+    $backend = Get-LbBackend $Instance
+    $state = if ($backend -eq 'Hcs') { Get-LbLiteVmState $Instance.VmId }
+             elseif ($backend -eq 'Session') { (Get-LbSessionState $Instance.WindowsUser).State }
+             else { [string](Get-VM -Name $Instance.VMName).State }
     if ($state -ne 'Off') { throw "First shut down '$($Instance.Name)' (Stop-LumenBox)." }
 }
 
@@ -2845,7 +3086,7 @@ function Read-LbSnapshots {
     if (-not (Test-Path $f)) { return @() }
     # Windows PowerShell's ConvertFrom-Json emits a JSON array as ONE object: assign it first so foreach enumerates it
     # (inside @(...) it stays a single item, and += would nest it).
-    $all = Get-Content $f -Raw | ConvertFrom-Json
+    $all = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($s in $all) { $s }
 }
 
@@ -2911,6 +3152,7 @@ function Restore-LumenBoxSnapshot {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Id, [switch]$SaveCurrent)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Snapshots are only available for light VMs.' }
     Assert-LbInstanceOff $i
     $s = Read-LbSnapshots $i.Name | Where-Object Id -eq $Id
     if (-not $s) { throw "The snapshot $Id doesn't exist." }
@@ -2936,6 +3178,7 @@ function Remove-LumenBoxSnapshot {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Id)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'Snapshots are only available for light VMs.' }
     Assert-LbInstanceOff $i
     $list = @(Read-LbSnapshots $i.Name)
     $s = $list | Where-Object Id -eq $Id
@@ -2986,7 +3229,7 @@ function Get-LumenBoxTemplate {
         if ($Template -and $d.Name -ne $Template.ToLower()) { continue }
         $f = Join-Path $d.FullName 'template.json'
         if (-not (Test-Path $f)) { continue }
-        $t = Get-Content $f -Raw | ConvertFrom-Json
+        $t = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json
         $disk = Join-Path $d.FullName 'disk.vhdx'
         $t | Add-Member -NotePropertyName Size_GB -NotePropertyValue $(if (Test-Path $disk) { [math]::Round((Get-Item $disk).Length / 1GB, 1) } else { $null }) -Force
         $t | Add-Member -NotePropertyName Users -NotePropertyValue @($users | Where-Object { $_.PSObject.Properties.Name -contains 'Template' -and $_.Template -eq $t.Name } | ForEach-Object Name) -Force
@@ -3056,13 +3299,26 @@ function Remove-LumenBoxTemplate {
 function Protect-LbBackupSecret {
     <# Encrypts with a password (AES-256, key from PBKDF2-SHA256), so the backup works on another PC. Format "a:<salt>:<iv>:<data>". #>
     param([string]$Text, [Security.SecureString]$Password)
-    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password))
-    $salt = New-Object byte[] 16; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)
+    try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    $salt = New-Object byte[] 16
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($salt) } finally { $rng.Dispose() }
     $kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes($plain, $salt, 200000, [Security.Cryptography.HashAlgorithmName]::SHA256)
-    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $kdf.GetBytes(32); $aes.GenerateIV()
-    $data = [Text.Encoding]::UTF8.GetBytes("LB1:$Text")   # LB1: lets a wrong password always be detected
-    $enc = $aes.CreateEncryptor().TransformFinalBlock($data, 0, $data.Length)
-    'a:' + [Convert]::ToBase64String($salt) + ':' + [Convert]::ToBase64String($aes.IV) + ':' + [Convert]::ToBase64String($enc)
+    $aes = [Security.Cryptography.Aes]::Create()
+    $enc = $null
+    try {
+        $aes.Key = $kdf.GetBytes(32); $aes.GenerateIV()
+        $data = [Text.Encoding]::UTF8.GetBytes("LB1:$Text")   # LB1: lets a wrong password always be detected
+        $enc = $aes.CreateEncryptor()
+        $cipher = $enc.TransformFinalBlock($data, 0, $data.Length)
+        'a:' + [Convert]::ToBase64String($salt) + ':' + [Convert]::ToBase64String($aes.IV) + ':' + [Convert]::ToBase64String($cipher)
+    } finally {
+        if ($enc) { $enc.Dispose() }
+        $aes.Dispose()
+        $kdf.Dispose()
+    }
 }
 
 function Unprotect-LbBackupSecret {
@@ -3070,12 +3326,24 @@ function Unprotect-LbBackupSecret {
     if ($Text -notlike 'a:*') { return Unprotect-LbSecret $Text }
     if (-not $Password) { throw 'This backup has a password: give it to restore it.' }
     $parts = $Text.Split(':')
-    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password))
+    if ($parts.Length -ne 4) { throw 'The backup secret is damaged.' }
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)
+    try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
     $kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes($plain, [Convert]::FromBase64String($parts[1]), 200000, [Security.Cryptography.HashAlgorithmName]::SHA256)
-    $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = $kdf.GetBytes(32); $aes.IV = [Convert]::FromBase64String($parts[2])
-    $enc = [Convert]::FromBase64String($parts[3])
+    $aes = [Security.Cryptography.Aes]::Create()
+    $dec = $null
     $out = $null
-    try { $out = [Text.Encoding]::UTF8.GetString($aes.CreateDecryptor().TransformFinalBlock($enc, 0, $enc.Length)) } catch { }
+    try {
+        $aes.Key = $kdf.GetBytes(32); $aes.IV = [Convert]::FromBase64String($parts[2])
+        $enc = [Convert]::FromBase64String($parts[3])
+        $dec = $aes.CreateDecryptor()
+        try { $out = [Text.Encoding]::UTF8.GetString($dec.TransformFinalBlock($enc, 0, $enc.Length)) } catch { }
+    } finally {
+        if ($dec) { $dec.Dispose() }
+        $aes.Dispose()
+        $kdf.Dispose()
+    }
     if (-not $out -or -not $out.StartsWith('LB1:')) { throw 'The backup password is not correct.' }
     $out.Substring(4)
 }
@@ -3142,7 +3410,7 @@ function Read-LbBackup {
     $f = Join-Path $Path 'backup.json'
     if (-not (Test-Path -LiteralPath $f)) { throw "There is no LumenBox backup in $Path (backup.json is missing)." }
     if (-not (Test-Path -LiteralPath (Join-Path $Path 'disk.vhdx'))) { throw "The backup in $Path has no disk.vhdx." }
-    $b = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json
+    $b = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $b.Portable) {
         $zid = [string](Get-VHD (Get-LbPaths).ZygoteVhd).DiskIdentifier
         if ($b.ZygoteId -and $b.ZygoteId -ne $zid) { throw 'This backup was made on another PC (or with another base image): only portable backups can be restored here.' }
@@ -3174,7 +3442,7 @@ function Get-LbLibraryPaths {
 function Read-LbLibrary {
     $p = Get-LbLibraryPaths
     if (-not (Test-Path $p.Info) -or -not (Test-Path $p.Vhd)) { return $null }
-    Get-Content $p.Info -Raw | ConvertFrom-Json
+    Get-Content $p.Info -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
 function Save-LbLibrary {
@@ -3222,7 +3490,7 @@ function Remove-LumenBoxLibrary {
     [CmdletBinding()] param()
     Assert-LbAdmin
     $p = Get-LbLibraryPaths
-    $users = @(Get-LbAllInstances | Where-Object { Test-LbUsesLibrary $_ })
+    $users = @(Get-LbAllInstances | Where-Object { (Get-LbBackend $_) -eq 'Hcs' -and (Test-LbUsesLibrary $_) })
     $on = @($users | Where-Object { (Get-LbLiteVmState $_.VmId) -ne 'Off' } | ForEach-Object Name)
     if ($on) { throw "Shut down first the users that have the library: $($on -join ', ')." }
     foreach ($u in $users) {
@@ -3253,11 +3521,12 @@ function Enter-LumenBoxLibraryEdit {
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
     Assert-LbAdmin
     $i = Read-LbInstance $Name
+    if ((Get-LbBackend $i) -ne 'Hcs') { throw 'The library is only available for light VMs.' }
     $lib = Read-LbLibrary
     if (-not $lib) { throw 'There is no game library yet.' }
     if ($lib.EditingBy) { throw "'$($lib.EditingBy)' is already editing the library." }
     Assert-LbInstanceOff $i
-    $on = @(Get-LbAllInstances | Where-Object { $_.Name -ne $i.Name -and (Test-LbUsesLibrary $_) -and (Get-LbLiteVmState $_.VmId) -ne 'Off' } | ForEach-Object Name)
+    $on = @(Get-LbAllInstances | Where-Object { $_.Name -ne $i.Name -and (Get-LbBackend $_) -eq 'Hcs' -and (Test-LbUsesLibrary $_) -and (Get-LbLiteVmState $_.VmId) -ne 'Off' } | ForEach-Object Name)
     if ($on) { throw "Shut down first the other users that have the library: $($on -join ', ')." }
     if (-not (Test-LbUsesLibrary $i)) { $i | Add-Member -NotePropertyName Library -NotePropertyValue $true -Force; Save-LbInstance $i }
     $lib.EditingBy = $i.Name

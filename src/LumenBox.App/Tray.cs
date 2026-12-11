@@ -10,35 +10,39 @@ namespace LumenBox.App;
 public sealed class Tray : IDisposable
 {
     private readonly Forms.NotifyIcon _icon;
+    private readonly Forms.ContextMenuStrip _menu;
+    private readonly System.Drawing.Icon? _ownedIcon;
     private readonly Action _show;
     private readonly Action _exit;
+    private bool _disposed;
 
     public Tray(Action show, Action exit)
     {
         _show = show;
         _exit = exit;
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add(L.T("Open LumenBox"), null, (_, _) => _show());
+        _menu = new Forms.ContextMenuStrip();
+        _menu.Items.Add(L.T("Open LumenBox"), null, (_, _) => _show());
         _download = new Forms.ToolStripMenuItem { Visible = false };
         _download.Click += (_, _) => { if (_downloadUrl is not null) OpenUrl(_downloadUrl); };
-        menu.Items.Add(_download);
+        _menu.Items.Add(_download);
         var check = new Forms.ToolStripMenuItem(L.T("Check for new versions")) { CheckOnClick = true, Checked = UpdateCheck.Enabled };
         check.CheckedChanged += (_, _) => { UpdateCheck.Enabled = check.Checked; UpdateCheckChanged?.Invoke(check.Checked); };
-        menu.Items.Add(check);
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(L.T("Exit the app (users stay on)"), null, (_, _) => _exit());
+        _menu.Items.Add(check);
+        _menu.Items.Add(new Forms.ToolStripSeparator());
+        _menu.Items.Add(L.T("Exit the app (users stay on)"), null, (_, _) => _exit());
+        _ownedIcon = LoadCustomIcon();
         _icon = new Forms.NotifyIcon
         {
             Text = "LumenBox",
-            Icon = LoadIcon(),
-            ContextMenuStrip = menu,
+            Icon = _ownedIcon ?? System.Drawing.SystemIcons.Application,
+            ContextMenuStrip = _menu,
             Visible = true,
         };
         _icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) _show(); };
         _icon.BalloonTipClicked += (_, _) => _show();
     }
 
-    private static System.Drawing.Icon LoadIcon()
+    private static System.Drawing.Icon? LoadCustomIcon()
     {
         try
         {
@@ -46,14 +50,23 @@ public sealed class Tray : IDisposable
             if (s is not null) using (s) return new System.Drawing.Icon(s, Forms.SystemInformation.SmallIconSize);
         }
         catch { }
-        return System.Drawing.SystemIcons.Application;
+        return null;
     }
 
     /// <summary>Hover text (max. 127 characters).</summary>
-    public void SetTooltip(string text) => _icon.Text = text.Length > 120 ? text[..120] + "…" : text;
+    public void SetTooltip(string text)
+    {
+        if (_disposed) return;
+        _icon.Text = text.Length > 120 ? text[..120] + "…" : text;
+    }
 
-    public void Notify(string title, string text, bool error = false) =>
+    public void Notify(string title, string text, bool error = false)
+    {
+        if (_disposed) return;
+        if (string.IsNullOrWhiteSpace(title)) title = "LumenBox";
+        if (string.IsNullOrWhiteSpace(text)) text = error ? L.T("It didn’t work.") : L.T("Done.");
         _icon.ShowBalloonTip(6000, title, text.Length > 250 ? text[..250] + "…" : text, error ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
+    }
 
     private readonly Forms.ToolStripMenuItem _download;
     private string? _downloadUrl;
@@ -77,7 +90,11 @@ public sealed class Tray : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _icon.Visible = false;
         _icon.Dispose();
+        _menu.Dispose();
+        _ownedIcon?.Dispose();
     }
 }

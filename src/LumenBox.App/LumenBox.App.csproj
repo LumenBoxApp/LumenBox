@@ -6,6 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>LumenBox.App</RootNamespace>
     <AssemblyName>LumenBox</AssemblyName>
+    <StartupObject>LumenBox.App.Program</StartupObject>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <!-- Exe icon (File Explorer, taskbar). Generated from assets\logo.png with tools\Make-Icon.ps1. -->

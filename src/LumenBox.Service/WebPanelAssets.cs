@@ -112,11 +112,13 @@ function card(u, hosts) {
   c.append(head);
 
   if (on) {
-    const img = el('img', 'thumb');
-    img.alt = '';
-    img.src = '/api/thumb?name=' + encodeURIComponent(u.name) + '&t=' + (thumbs[u.name] || 0);
-    img.onerror = () => img.classList.add('none');
-    c.append(img);
+    if (u.backend !== 'Session') {
+      const img = el('img', 'thumb');
+      img.alt = '';
+      img.src = '/api/thumb?name=' + encodeURIComponent(u.name) + '&t=' + (thumbs[u.name] || 0);
+      img.onerror = () => img.classList.add('none');
+      c.append(img);
+    }
     const s = u.stream;
     if (s) {
       const bits = [s.resolution, s.fps ? s.fps + ' fps' : null, s.app].filter(Boolean).join(' · ');

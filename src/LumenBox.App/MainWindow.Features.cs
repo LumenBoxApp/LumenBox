@@ -23,10 +23,27 @@ public partial class MainWindow
     private void More_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.Tag is not InstanceCard card || card.Status is not { } s) return;
+        var menu = new ContextMenu { PlacementTarget = (Button)sender, Placement = PlacementMode.Bottom };
+        if (card.IsSession)
+        {
+            var sunLog = _lastList?.StorageRoot is { Length: > 0 } root
+                ? System.IO.Path.Combine(root, "logs", card.Name, "sunshine.log")
+                : null;
+            menu.Items.Add(Item(L.T("Display resolution…"), "\uE7F4", () => ShowTool(new SessionDisplayWindow(card)), card.CanChange));
+            menu.Items.Add(Item(L.T("Paired devices…"), "\uE703", () => new ClientsWindow(card) { Owner = this }.Show(),
+                card.IsRunning && s.Sunshine == SunshineStates.Listening));
+            menu.Items.Add(Item(L.T("View Sunshine log…"), "\uE7BA",
+                () => { if (sunLog is not null) new LogWindow($"{card.Title} · Sunshine", sunLog) { Owner = this }.Show(); },
+                sunLog is not null && System.IO.File.Exists(sunLog)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item(L.T("Shut down when idle…"), "\uE7E8", () => ShowTool(new OnDemandWindow(card)), card.CanMore));
+            menu.Items.Add(Item(L.T("Usage graph…"), "\uE9D2", () => new UsageWindow(card) { Owner = this }.Show(), card.CanMore));
+            menu.IsOpen = true;
+            return;
+        }
         var lib = _lastList?.Library;
         bool off = s.State == VmStates.Off;
         var change = card.CanChange;
-        var menu = new ContextMenu { PlacementTarget = (Button)sender, Placement = PlacementMode.Bottom };
         menu.Items.Add(Item(L.T("Snapshots…"), "\uE81C", () => ShowTool(new SnapshotsWindow(card)), change));
         menu.Items.Add(Item(L.T("Save as template…"), "\uE8F1", () => _ = SaveTemplateAsync(card), change));
         menu.Items.Add(Item(L.T("Make a copy…"), "\uE8C8", () => ShowTool(new CopyWindow(CopyWindow.Kind.Clone, card.Name, card.Title, Names())),
@@ -37,6 +54,8 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L.T("CPU limit and priority…"), "\uE9D9", () => ShowTool(new LimitsWindow(card)), change));
         menu.Items.Add(Item(L.T("Start and shut down by itself…"), "\uE7E8", () => ShowTool(new OnDemandWindow(card)), card.CanMore));
+        menu.Items.Add(Item(L.T("Paired devices…"), "\uE703", () => new ClientsWindow(card) { Owner = this }.Show(),
+            card.IsRunning && s.Sunshine == SunshineStates.Listening));
         menu.Items.Add(Item(L.T("Usage graph…"), "\uE9D2", () => new UsageWindow(card) { Owner = this }.Show(), card.CanMore));
         menu.Items.Add(new Separator());
         if (lib is null)
@@ -72,7 +91,7 @@ public partial class MainWindow
             var r = await PipeClient.SendAsync(req, timeoutMs);
             card.SetLocalError(r.Ok ? null : r.Error ?? L.T("The service did not accept the action."));
         }
-        catch (ServiceUnavailableException ex) { card.SetLocalError(ex.Message); }
+        catch (Exception ex) { card.SetLocalError(ex.Message); }
         finally { card.Sending = false; }
         await RefreshAsync();
     }
@@ -122,6 +141,12 @@ public partial class MainWindow
         await SendCardAsync(card, new PipeRequest(Commands.Rescue, card.Name) { Action = RescueActions.Sunshine }, 90_000);
     }
 
+    private void Controllers_Click(object sender, RoutedEventArgs e)
+    {
+        var sessionUsers = _cards.Where(c => c.IsSession).Select(c => c.Name).ToList();
+        ShowTool(new ControllersWindow(sessionUsers));
+    }
+
     private async void Library_Click(object sender, RoutedEventArgs e)
     {
         var w = new LibraryWindow(() => _lastList, Names) { Owner = this };
@@ -138,6 +163,7 @@ public partial class MainWindow
     /// <summary>New user: an empty Windows, from a template or from a backup.</summary>
     private async void NewUser_Click(object sender, RoutedEventArgs e)
     {
+        if (_lastList?.BaseImageReady != true) { await NewEmptyAsync(); return; }
         List<TemplateInfo> templates = [];
         if (_lastList?.TemplateCount > 0)
             try
@@ -156,15 +182,15 @@ public partial class MainWindow
 
     private async Task NewEmptyAsync()
     {
-        var w = new CreateWindow(Names().ToList(), _lastList?.StorageFreeGB, _lastList?.StorageDrive, _lastList?.Drives) { Owner = this };
+        var w = new CreateWindow(Names().ToList(), _lastList?.StorageFreeGB, _lastList?.StorageDrive, _lastList?.Drives,
+            _lastList?.BaseImageReady == true, _lastList?.LocalUsers, _lastList?.SessionCapabilities) { Owner = this };
         if (w.ShowDialog() == true) await RefreshAsync();
     }
 
     /// <summary>Dot of the "Web panel" button: green if it is on, violet if it also has a public link.</summary>
-    private void UpdateWebPanelDot(ListResult list)
+    private void UpdateWebPanelDot(ListResult list, string? webPanelUrl = null)
     {
         var on = list.WebPanel is { Enabled: true, Error: null };
-        var color = !on ? "#5A6384" : WebPanelTunnel.CurrentUrl() is not null ? "#9B4DFF" : "#2EF2B8";
-        WebPanelDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        WebPanelDot.Fill = !on ? DotOffBrush : webPanelUrl is not null ? DotVioletBrush : DotGreenBrush;
     }
 }

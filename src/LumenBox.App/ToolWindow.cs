@@ -15,6 +15,18 @@ namespace LumenBox.App;
 /// </summary>
 class ToolWindow : Window
 {
+    private static readonly System.Windows.Media.Imaging.BitmapImage AppIcon = LoadIcon();
+    private static System.Windows.Media.Imaging.BitmapImage LoadIcon()
+    {
+        var bmp = new System.Windows.Media.Imaging.BitmapImage();
+        bmp.BeginInit();
+        bmp.UriSource = new Uri("pack://application:,,,/Assets/LumenBox.ico");
+        bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
+    }
+
     protected static ResourceDictionary Res => Application.Current.Resources;
     protected readonly StackPanel Body = new();
     protected readonly StackPanel Buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
@@ -28,18 +40,24 @@ class ToolWindow : Window
         Title = title;
         Width = width;
         SizeToContent = SizeToContent.Height;
+        MaxHeight = Math.Max(380, SystemParameters.WorkArea.Height - 48);
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         Background = (Brush)Res["WindowBackground"];
         FontFamily = (FontFamily)Res["UiFont"];
-        Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/LumenBox.ico"));
+        Icon = AppIcon;
         UseLayoutRounding = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
         Closing += (_, e) => e.Cancel = _busy;
 
-        var root = new StackPanel { Margin = new Thickness(26, 22, 26, 22) };
+        var root = new Grid { Margin = new Thickness(26, 22, 26, 22) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
         var icon = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(12), Background = (Brush)Res["BrandGradient"], Margin = new Thickness(0, 0, 12, 0) };
         icon.Child = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 17, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -49,10 +67,22 @@ class ToolWindow : Window
         titles.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         titles.Children.Add(Subtitle);
         head.Children.Add(titles);
+        Grid.SetRow(head, 0);
         root.Children.Add(head);
-        root.Children.Add(Body);
+
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = Body,
+        };
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+
         _status.Child = _statusText;
+        Grid.SetRow(_status, 2);
         root.Children.Add(_status);
+        Grid.SetRow(Buttons, 3);
         root.Children.Add(Buttons);
         Content = root;
     }
@@ -84,6 +114,27 @@ class ToolWindow : Window
 
     /// <summary>Re-evaluates which controls are enabled.</summary>
     protected void RefreshEnabled() { foreach (var b in _lockable) b.IsEnabled = !_busy && (b.Tag as Func<bool>)?.Invoke() != false; }
+
+    /// <summary>Clears a panel and removes any lockable controls inside it so rebuilt lists don't retain stale buttons.</summary>
+    protected void ClearPanel(Panel panel)
+    {
+        if (_lockable.Count > 0 && panel.Children.Count > 0)
+        {
+            var removed = new HashSet<DependencyObject>();
+            CollectLogicalTree(panel, removed);
+            _lockable.RemoveAll(removed.Contains);
+        }
+        panel.Children.Clear();
+    }
+
+    private static void CollectLogicalTree(DependencyObject root, HashSet<DependencyObject> set)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is DependencyObject d && set.Add(d))
+                CollectLogicalTree(d, set);
+        }
+    }
 
     protected void ShowError(string text) => ShowStatus("✖  " + text, "#FF5C7A");
     protected void ShowOk(string text) => ShowStatus("✔  " + text, "#2EF2B8");
@@ -236,6 +287,6 @@ class ToolWindow : Window
             if (!r.Ok) { ShowError(r.Error ?? L.T("The service did not accept the action.")); return null; }
             return r;
         }
-        catch (ServiceUnavailableException ex) { ShowError(ex.Message); return null; }
+        catch (Exception ex) { ShowError(ex.Message); return null; }
     }
 }

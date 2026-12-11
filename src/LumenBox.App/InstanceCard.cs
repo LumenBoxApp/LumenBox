@@ -15,9 +15,17 @@ public sealed class InstanceCard : INotifyPropertyChanged
     private static Brush B(string hex) { var b = new SolidColorBrush(C(hex)); b.Freeze(); return b; }
     private static Brush B(Color c, byte alpha) { var b = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)); b.Freeze(); return b; }
 
-    // State colors matching the logo (cyan / violet) and the warning ones.
-    private static readonly Color GreenC = C("#2EF2B8"), GrayC = C("#6B7394"), AmberC = C("#FFB547"), RedC = C("#FF5C7A"), CyanC = C("#1EE8FF"), VioletC = C("#9B4DFF");
-    private static readonly Brush Muted = B("#8A93B2"), Line = B("#222A44"), CardOn = B(VioletC, 0x66);
+    // State colors matching the logo (cyan / violet), Session (emerald / teal), and warning states.
+    private static readonly Color GreenC = C("#2EF2B8"), GrayC = C("#6B7394"), AmberC = C("#FFB547"), RedC = C("#FF5C7A"), CyanC = C("#1EE8FF"), VioletC = C("#9B4DFF"), BlendC = C("#6C63FF"), TealC = C("#00C2A8");
+    private static readonly Brush Muted = B("#8A93B2"), Line = B("#222A44"), CardOn = B(VioletC, 0x66), CardOnSession = B(GreenC, 0x66);
+    private static readonly Brush VmAccent = Grad(CyanC, VioletC, horizontal: true), VmAvatar = Grad(CyanC, VioletC, horizontal: false);
+    private static readonly Brush SessionAccent = Grad(GreenC, TealC, horizontal: true), SessionAvatar = Grad(GreenC, TealC, horizontal: false);
+    private static Brush Grad(Color a, Color b, bool horizontal)
+    {
+        var g = new LinearGradientBrush(a, b, new Point(0, horizontal ? 0.5 : 0), new Point(1, horizontal ? 0.5 : 1));
+        g.Freeze();
+        return g;
+    }
 
     public InstanceCard(string name) { Name = name; }
 
@@ -35,6 +43,19 @@ public sealed class InstanceCard : INotifyPropertyChanged
     private string? _localError;
     private bool _sending;
     private bool _copied;
+    private int _copyGen;
+
+    public bool IsSession => _s?.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase) == true;
+    public bool IsHcs => _s?.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase) == true;
+    public Visibility VmOnlyVisibility => IsSession ? Visibility.Collapsed : Visibility.Visible;
+    public string DiskLabel => IsSession ? L.T("DISK") : L.T("C: DISK");
+    public string NetworkLabel => IsSession ? L.T("WINDOWS SESSION") : L.T("INTERNAL NETWORK");
+    public string MoreToolTip => IsSession
+        ? L.T("More: idle shutdown, usage graph…")
+        : L.T("More: snapshots, copies, backups, limits, game library, usage…");
+    public string DeleteToolTip => IsSession
+        ? L.T("Remove this user session from LumenBox")
+        : L.T("Delete this user and all its data");
 
     public string StateText { get; private set; } = L.T("unknown");
     public Brush StateBrush { get; private set; } = B(AmberC, 255);
@@ -44,7 +65,11 @@ public sealed class InstanceCard : INotifyPropertyChanged
     public string SubtitleText { get; private set; } = "";
     public double AccentOpacity { get; private set; } = 0.2;
     public double GlowOpacity { get; private set; }
+    public Color GlowColor { get; private set; } = BlendC;
     public Brush CardBorder { get; private set; } = Line;
+    public Brush AccentBrush { get; private set; } = VmAccent;
+    public Brush AvatarBrush { get; private set; } = VmAvatar;
+    public Brush SubtitleBrush { get; private set; } = Muted;
 
     public string AddressText { get; private set; } = L.T("not available");
     public string MoonlightPrimary { get; private set; } = L.T("not available");
@@ -91,9 +116,10 @@ public sealed class InstanceCard : INotifyPropertyChanged
     /// <summary>Shows a ✓ on the copy button for a moment.</summary>
     public async void FlashCopied()
     {
+        int gen = ++_copyGen;
         _copied = true; Raise();
         await Task.Delay(1500);
-        _copied = false; Raise();
+        if (_copyGen == gen) { _copied = false; Raise(); }
     }
 
     public string CpuText { get; private set; } = L.T("not available");
@@ -206,9 +232,11 @@ public sealed class InstanceCard : INotifyPropertyChanged
                 OperationKinds.Template => L.T("Saving the template…"),
                 OperationKinds.Backup => L.T("Backing up…"),
                 OperationKinds.Limits => L.T("Changing limits…"),
+                OperationKinds.Move => L.T("Moving to another drive…"),
                 OperationKinds.Library => L.T("Changing the library…"),
                 OperationKinds.LibraryEdit => L.T("Starting to edit the library…"),
                 OperationKinds.LibraryDone => L.T("Finishing the library edit…"),
+                OperationKinds.Display => L.T("Changing resolution…"),
                 _ => L.T("In progress…"),
             };
             SetState($"{label} {secs / 60}:{secs % 60:00}", AmberC);
@@ -226,15 +254,25 @@ public sealed class InstanceCard : INotifyPropertyChanged
             StateDetail = s.StateDetail ?? "";
         }
         bool on = s.State == VmStates.Running && s.Error is null;
-        AccentOpacity = on ? 1 : 0.18;
+        bool isHcs = s.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase);
+        bool isSession = s.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
+        AccentOpacity = on ? 1 : 0.22;
         GlowOpacity = on ? 1 : 0;
-        CardBorder = on ? CardOn : Line;
+        GlowColor = isSession ? GreenC : BlendC;
+        AccentBrush = isSession ? SessionAccent : VmAccent;
+        AvatarBrush = isSession ? SessionAvatar : VmAvatar;
+        CardBorder = on ? (isSession ? CardOnSession : CardOn) : (isSession ? B(GreenC, 0x26) : Line);
+        SubtitleBrush = isSession ? B(GreenC, 0xDD) : B(VioletC, 0xEE);
 
-        var kind = s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase) ? L.T("Light VM") : s.Backend;
-        SubtitleText = s.MemoryGB is int g ? L.T("{0}  ·  {1} GB RAM", kind, g) : kind;
+        var kind = isHcs ? L.T("Light VM") : isSession ? L.T("Windows user") : s.Backend;
+        SubtitleText = isSession
+            ? (s.WindowsUser is { Length: > 0 } wu ? L.T("{0}  ·  {1}", kind, wu) : kind)
+            : (s.MemoryGB is int g ? L.T("{0}  ·  {1} GB RAM", kind, g) : kind);
 
-        // Network
-        AddressText = s.Ip is null ? L.T("not available") : s.Ip;
+        // Network / Session info
+        AddressText = isSession
+            ? (s.SessionId is int sid && sid > 0 ? L.T("Session #{0}", sid) : (on ? L.T("Active") : L.T("Off")))
+            : (s.Ip ?? L.T("not available"));
         if (s.Port is int mp && _hosts.Count > 0)
         {
             MoonlightAddress = $"{_hosts[0]}:{mp}";
@@ -247,10 +285,18 @@ public sealed class InstanceCard : INotifyPropertyChanged
             : L.T("Ports: not available");
 
         // RAM
-        string max = s.MemoryGB is int gb ? $"{gb} GB" : L.T("not available");
-        string used = s.RamUsedMB is long mb ? (mb / 1024.0).ToString("0.0", Ui) + " GB" : L.T("not available");
-        RamText = L.T("{0} of {1}", used, max);
-        RamFraction = s.RamUsedMB is long u && s.MemoryGB is int m && m > 0 ? Math.Clamp(u / (m * 1024.0), 0, 1) : 0;
+        string max = s.MemoryGB is int gb ? L.T("{0} GB", gb) : L.T("not available");
+        string used = s.RamUsedMB is long mb ? L.T("{0} GB", (mb / 1024.0).ToString("0.0", Ui)) : L.T("not available");
+        RamText = isSession ? used : L.T("{0} of {1}", used, max);
+        if (isSession)
+        {
+            var hostRamMB = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024.0 * 1024.0);
+            RamFraction = s.RamUsedMB is long u && hostRamMB > 0 ? Math.Clamp(u / hostRamMB, 0, 1) : 0;
+        }
+        else
+        {
+            RamFraction = s.RamUsedMB is long u && s.MemoryGB is int m && m > 0 ? Math.Clamp(u / (m * 1024.0), 0, 1) : 0;
+        }
 
         // CPU: the service gives the % of the whole PC; here it is also shown over its own virtual CPUs.
         if (s.CpuPercent is double cp)
@@ -269,25 +315,34 @@ public sealed class InstanceCard : INotifyPropertyChanged
         }
         else { GpuText = L.T("not available"); GpuFraction = 0; }
 
-        // Disk: the user's C: (last reading) and what it takes on the PC.
-        if (s.DiskSizeGB is double ds && ds > 0)
+        // Disk: for HCS VMs show C: reading and host VHD size; for Session users show host-shared disk note.
+        if (isSession)
         {
-            if (s.DiskFreeGB is double df)
-            {
-                var usedGb = Math.Max(0, ds - df);
-                DiskText = L.T("{0} GB used of {1} GB  ·  {2} GB free", usedGb.ToString("0", Ui), ds.ToString("0", Ui), df.ToString("0", Ui));
-                DiskFraction = Math.Clamp(usedGb / ds, 0, 1);
-            }
-            else { DiskText = L.T("{0} GB  ·  free: unknown", ds.ToString("0", Ui)); DiskFraction = 0; }
+            DiskText = L.T("Shared with this PC");
+            DiskFraction = 0;
+            DiskDetail = L.T("Windows user sessions use this PC’s drives directly (no separate virtual disk).");
         }
-        else { DiskText = L.T("unknown"); DiskFraction = 0; }
-        var parts = new List<string>();
-        if (s.DiskReadUtc is DateTime rd) parts.Add(L.T("read ") + Ago(rd));
-        else parts.Add(L.T("read while the user is on"));
-        parts.Add(s.DiskFileGB is double fg
-            ? (s.Drive is { } dr ? L.T("takes {0} GB on {1}", fg.ToString("0.0", Ui), dr) : L.T("takes {0} GB on the PC", fg.ToString("0.0", Ui)))
-            : L.T("on the PC: not available"));
-        DiskDetail = string.Join("  ·  ", parts);
+        else
+        {
+            if (s.DiskSizeGB is double ds && ds > 0)
+            {
+                if (s.DiskFreeGB is double df)
+                {
+                    var usedGb = Math.Max(0, ds - df);
+                    DiskText = L.T("{0} GB used of {1} GB  ·  {2} GB free", usedGb.ToString("0", Ui), ds.ToString("0", Ui), df.ToString("0", Ui));
+                    DiskFraction = Math.Clamp(usedGb / ds, 0, 1);
+                }
+                else { DiskText = L.T("{0} GB  ·  free: unknown", ds.ToString("0", Ui)); DiskFraction = 0; }
+            }
+            else { DiskText = L.T("unknown"); DiskFraction = 0; }
+            var parts = new List<string>();
+            if (s.DiskReadUtc is DateTime rd) parts.Add(L.T("read ") + Ago(rd));
+            else parts.Add(L.T("read while the user is on"));
+            parts.Add(s.DiskFileGB is double fg
+                ? (s.Drive is { } dr ? L.T("takes {0} GB on {1}", fg.ToString("0.0", Ui), dr) : L.T("takes {0} GB on the PC", fg.ToString("0.0", Ui)))
+                : L.T("on the PC: not available"));
+            DiskDetail = string.Join("  ·  ", parts);
+        }
 
         // Sunshine
         (SunshineText, SunshineBrush) = s.Sunshine switch
@@ -322,18 +377,18 @@ public sealed class InstanceCard : INotifyPropertyChanged
         CanForceStop = baseOk && interruptible && s.State != VmStates.Off && s.Operation?.Kind != OperationKinds.Kill;
         // Delete also works for a broken one (no readable instance.json), but not while it has an action in progress.
         CanDelete = s.Operation is null && !_sending && !s.Placeholder;
-        CanResize = idle && s.State is VmStates.Running or VmStates.Off;
-        CanChangePort = CanResize && s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase);
+        CanResize = idle && isHcs && s.State is VmStates.Running or VmStates.Off;
+        CanChangePort = idle && (isHcs || isSession) && s.State is VmStates.Running or VmStates.Off;
         CanEditResources = CanResize;
-        CanOptimize = idle && s.State == VmStates.Running;
+        CanOptimize = idle && isHcs && s.State == VmStates.Running;
         CanRescue = s.Error is null && !s.Placeholder && s.Ip is not null && s.State == VmStates.Running
-                    && s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)
+                    && isHcs
                     && s.Operation?.Kind is not (OperationKinds.Delete or OperationKinds.Kill or OperationKinds.Stop);
-        CanToggleAutoStart = !_sending && s.Error is null && !s.Placeholder && s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase);
+        CanToggleAutoStart = !_sending && s.Error is null && !s.Placeholder && (isHcs || isSession);
         CanOpenWeb = _webOn && s.Ip is not null && s.Port is not null && !s.Placeholder;
         // Update: same as the changes that shut it down and start it again.
-        CanUpdate = CanResize && s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase);
-        var outdated = s.Placeholder ? [] : s.Outdated;
+        CanUpdate = CanResize && isHcs;
+        var outdated = s.Placeholder || !isHcs ? [] : s.Outdated;
         bool guest = outdated.Contains(OutdatedParts.Guest), gpu = outdated.Contains(OutdatedParts.Gpu);
         UpdateText = (guest, gpu) switch
         {
@@ -369,10 +424,11 @@ public sealed class InstanceCard : INotifyPropertyChanged
 
     private void RecomputeExtras(InstanceStatus s)
     {
-        bool hcs = s.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase);
-        CanMore = s.Error is null && !s.Placeholder && hcs && !_sending;
-        CanChange = CanMore && s.Operation is null && s.State is VmStates.Running or VmStates.Off;
-        CanKick = s.Stream is not null && s.Operation is null && !_sending;
+        bool hcs = s.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase);
+        bool session = s.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
+        CanMore = s.Error is null && !s.Placeholder && (hcs || session) && !_sending;
+        CanChange = s.Error is null && !s.Placeholder && hcs && !_sending && s.Operation is null && s.State is VmStates.Running or VmStates.Off;
+        CanKick = s.Stream is not null && s.Operation is null && !_sending && (hcs || session);
 
         if (s.State != VmStates.Running || s.Error is not null) PlayingText = "";
         else if (s.Stream is { } st)
@@ -446,6 +502,31 @@ public sealed class InstanceCard : INotifyPropertyChanged
             ThumbCenterText = s.Placeholder ? "" : s.Operation?.Kind is OperationKinds.Start or OperationKinds.Restart or OperationKinds.Create ? L.T("Starting…") : L.T("Off");
             ThumbBadge = ""; return;
         }
+        if (s.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase))
+        {
+            Thumb = null;
+            ThumbOpacity = 1;
+            if (s.Operation?.Kind is OperationKinds.Stop or OperationKinds.Kill)
+            {
+                ThumbCenterText = L.T("Shutting down…");
+                ThumbBadge = "";
+            }
+            else if (s.Sunshine == SunshineStates.Listening)
+            {
+                ThumbCenterText = s.SessionId is int sid && sid > 0
+                    ? L.T("Windows session #{0} active\nReady to connect in Moonlight", sid)
+                    : L.T("Windows session active\nReady to connect in Moonlight");
+                ThumbBadge = s.WindowsUser is { Length: > 0 } wu ? L.T("Session · {0}", wu) : L.T("Windows session");
+                ThumbBadgeBrush = B(GreenC, 255);
+            }
+            else
+            {
+                ThumbCenterText = L.T("Starting Windows session and Sunshine…");
+                ThumbBadge = s.SessionId is int sid && sid > 0 ? L.T("Session #{0}", sid) : "";
+                ThumbBadgeBrush = B(AmberC, 255);
+            }
+            return;
+        }
         bool fresh = _thumbUtc is DateTime t && (DateTime.UtcNow - t).TotalSeconds < 12 && _thumbFails < 2;
         ThumbOpacity = fresh ? 1 : 0.35;
         string phase = s.Sunshine == SunshineStates.Listening
@@ -470,8 +551,8 @@ public sealed class InstanceCard : INotifyPropertyChanged
 
     private static string Dur(long secs) => secs < 60 ? $"{secs} s" : secs < 3600 ? $"{secs / 60} min" : $"{secs / 3600} h {secs % 3600 / 60} min";
 
-    /// <summary>Whether its thumbnail should be requested (running and with an IP).</summary>
-    public bool WantsThumb => _s is { State: VmStates.Running, Ip: not null, Error: null, Placeholder: false };
+    /// <summary>Whether its thumbnail should be requested (running HCS VM with an IP).</summary>
+    public bool WantsThumb => _s is { State: VmStates.Running, Ip: not null, Error: null, Placeholder: false } && _s.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase);
     public string? Ip => _s?.Ip;
 
     private void SetResult(string text, Color c)

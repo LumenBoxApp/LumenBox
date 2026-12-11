@@ -96,7 +96,7 @@ try {
     switch ($Action) {
         'Features' {
             # Whole Hyper-V: the hypervisor, the VM service (vmcompute/HCS), the host network (HNS) and its PowerShell commands.
-            $f = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All
+            $f = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue
             if (-not $f) { Write-Step 'This Windows doesn''t have the Hyper-V feature (Windows Home?).'; exit 1 }
             if ($f.State -eq 'Enabled') { Write-Step 'Hyper-V was already on.'; exit 0 }
             Write-Step 'Turning on Hyper-V...'
@@ -118,8 +118,18 @@ try {
             $utf8 = New-Object Text.UTF8Encoding($false)
 
             # The module's config.json: where the data and the payload are (Sunshine, virtual display and audio, controllers).
-            $cfg = [ordered]@{ StorageRoot = $StorageRoot; PayloadDir = (Join-Path $InstallDir 'payload') }
-            [IO.File]::WriteAllText((Join-Path $InstallDir 'LumenBox\config.json'), ($cfg | ConvertTo-Json), $utf8)
+            # Preserve any user-customized keys from an earlier installation when upgrading.
+            $cfgFile = Join-Path $InstallDir 'LumenBox\config.json'
+            $cfg = [ordered]@{}
+            if (Test-Path $cfgFile) {
+                try {
+                    $prev = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                    foreach ($prop in $prev.PSObject.Properties) { $cfg[$prop.Name] = $prop.Value }
+                } catch { }
+            }
+            $cfg['StorageRoot'] = $StorageRoot
+            $cfg['PayloadDir'] = (Join-Path $InstallDir 'payload')
+            [IO.File]::WriteAllText($cfgFile, ($cfg | ConvertTo-Json -Depth 5), $utf8)
             Write-Step "Data in $StorageRoot."
 
             # service.json: module, data and the Windows user who can use the app (administrators and SYSTEM write; the rest read).
@@ -134,17 +144,17 @@ try {
             Set-Acl $dataDir $acl
             $sids = @($userSid)
             $old = Join-Path $dataDir 'service.json'
-            if (Test-Path $old) { try { $sids = @(@((Get-Content $old -Raw | ConvertFrom-Json).AllowedSids) + $userSid | Where-Object { $_ } | Select-Object -Unique) } catch { } }
+            if (Test-Path $old) { try { $sids = @(@((Get-Content $old -Raw -Encoding UTF8 | ConvertFrom-Json).AllowedSids) + $userSid | Where-Object { $_ } | Select-Object -Unique) } catch { } }
             $svcCfg = [ordered]@{ ModulePath = $module; StorageRoot = $StorageRoot; AllowedSids = @($sids) }
             [IO.File]::WriteAllText($old, ($svcCfg | ConvertTo-Json), $utf8)
             Write-Step "Windows users with access to the app: $($sids -join ', ')."
 
-            # Servicio
+            # Service
             $exe = Join-Path $InstallDir 'LumenBox.Service.exe'
             if (-not (Get-Service $serviceName -ErrorAction SilentlyContinue)) {
                 Write-Step 'Registering the service...'
                 New-Service -Name $serviceName -BinaryPathName "`"$exe`"" -DisplayName 'LumenBox' -StartupType Automatic `
-                    -Description 'Controls the LumenBox isolated users (light VMs with Sunshine for Moonlight).' | Out-Null
+                    -Description 'Controls the LumenBox isolated users (light VMs and Windows user sessions with Sunshine for Moonlight).' | Out-Null
             } else {
                 & sc.exe config $serviceName binPath= "`"$exe`"" start= auto | Out-Null
             }

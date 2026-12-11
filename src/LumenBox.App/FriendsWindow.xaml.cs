@@ -20,6 +20,8 @@ public partial class FriendsWindow : Window
 {
     private static readonly Color Green = C("#2EF2B8"), Amber = C("#FFB547"), Red = C("#FF5C7A"), Gray = C("#8A93B2"), Cyan = C("#1EE8FF");
     private static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+    private static Brush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+    private static readonly Brush GreenB = Freeze(Green), AmberB = Freeze(Amber), RedB = Freeze(Red), GrayB = Freeze(Gray), CyanB = Freeze(Cyan);
 
     private readonly string _name;
     private readonly Func<(InstanceStatus? Status, bool WarpConfigured, bool WarpBroker)> _state;
@@ -38,6 +40,7 @@ public partial class FriendsWindow : Window
     public FriendsWindow(string name, Func<(InstanceStatus?, bool, bool)> state, Func<Task> refresh)
     {
         InitializeComponent();
+        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
         _name = name;
         _state = state;
         _refresh = refresh;
@@ -154,7 +157,8 @@ public partial class FriendsWindow : Window
         {
             var r = await PipeClient.SendAsync(new PipeRequest(Commands.Invite, _name) { Friend = friend }, 15_000);
             if (!r.Ok || r.Message is null) { ShowStatus("✖ " + (r.Error ?? L.T("The invitation could not be created.")), Red); return; }
-            var p = JsonSerializer.Deserialize<InvitePayload>(r.Message, Protocol.Json)!;
+            var p = JsonSerializer.Deserialize<InvitePayload>(r.Message, Protocol.Json);
+            if (p is null) { ShowStatus("✖ " + L.T("The invitation could not be created."), Red); return; }
             var file = WriteInviteZip(p, owner);
             try { Directory.CreateDirectory(Path.GetDirectoryName(OwnerFile)!); File.WriteAllText(OwnerFile, owner); } catch { }
             var done = L.T("✔ Invitation ready on your desktop: “{0}”. Send it to {1}: they have to right-click → “Extract all” and open “LumenBox Friend”; that installs and pairs everything. ", Path.GetFileName(file), friend) +
@@ -288,14 +292,14 @@ public partial class FriendsWindow : Window
         Render();
     }
 
-    private static SolidColorBrush Brush(Color c) => new(c);
+    private static Brush Brush(Color c) => c == Green ? GreenB : c == Amber ? AmberB : c == Red ? RedB : c == Gray ? GrayB : c == Cyan ? CyanB : Freeze(c);
 
     private void ShowStatus(string text, Color c)
     {
         StatusText.Text = text;
         StatusText.Foreground = Brush(c);
-        StatusBorder.Background = new SolidColorBrush(Color.FromArgb(0x14, c.R, c.G, c.B));
-        StatusBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, c.R, c.G, c.B));
+        StatusBorder.Background = Freeze(Color.FromArgb(0x14, c.R, c.G, c.B));
+        StatusBorder.BorderBrush = Freeze(Color.FromArgb(0x40, c.R, c.G, c.B));
         StatusBorder.Visibility = Visibility.Visible;
     }
 
@@ -313,6 +317,6 @@ public partial class FriendsWindow : Window
             i.PairedUtc is DateTime p ? L.T("Paired on {0:MMMM d, HH:mm}. They can play whenever they want.", p.ToLocalTime()) :
             i.ExpiresUtc < DateTime.UtcNow ? L.T("Expired unused: create another one if they need it.") :
             L.T("Waiting for them to open the invitation (valid until {0:MMMM d}).", i.ExpiresUtc.ToLocalTime());
-        public Brush StateBrush => new SolidColorBrush(i.Revoking ? Amber : i.PairedUtc is not null ? Green : i.ExpiresUtc < DateTime.UtcNow ? Red : Cyan);
+        public Brush StateBrush => i.Revoking ? AmberB : i.PairedUtc is not null ? GreenB : i.ExpiresUtc < DateTime.UtcNow ? RedB : CyanB;
     }
 }

@@ -7,10 +7,10 @@
 
     -Backend Hcs (default): lightweight VM (RAM on demand, shared GPU). -Backend HyperV: classic VM with GPU-P.
     It can be repeated: steps already done are skipped.
-    Registro: <StorageRoot>\logs\install-<fecha>.log   Estado: <StorageRoot>\logs\install.status
+    Log: <StorageRoot>\logs\install-<date>.log   Status: <StorageRoot>\logs\install.status
 #>
 param(
-    [string]$Name = 'jugador1',
+    [string]$Name = 'player1',
     [ValidateSet('', 'Hcs', 'HyperV')][string]$Backend = '',
     [string]$IsoPath,
     [int]$MemoryGB = 0,

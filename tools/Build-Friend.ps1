@@ -18,10 +18,11 @@ if (-not (Test-Path $csc)) { throw "Can't find the .NET Framework compiler: $csc
 $inv = Join-Path $repo 'src\LumenBox.Invite'
 
 # Full version info (company, description, version): an .exe without it scores worse with antivirus software.
-$verInfo = Join-Path ([IO.Path]::GetTempPath()) 'LumenBoxInvite.Version.cs'
+$verInfo = Join-Path ([IO.Path]::GetTempPath()) ("LumenBoxInvite.Version-$([guid]::NewGuid().ToString('N')).cs")
+$asmVer = if (($version -split '\.').Count -lt 4) { "$version.0" } else { $version }
 @"
-[assembly: System.Reflection.AssemblyVersion("$version.0")]
-[assembly: System.Reflection.AssemblyFileVersion("$version.0")]
+[assembly: System.Reflection.AssemblyVersion("$asmVer")]
+[assembly: System.Reflection.AssemblyFileVersion("$asmVer")]
 [assembly: System.Reflection.AssemblyInformationalVersion("$version")]
 [assembly: System.Reflection.AssemblyDescription("LumenBox Friend: connects to a friend's PC to play with Moonlight")]
 [assembly: System.Reflection.AssemblyCompany("LumenBox")]

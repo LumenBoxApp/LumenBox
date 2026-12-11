@@ -22,6 +22,7 @@ sealed class UsageWindow : ToolWindow
     private readonly TextBlock _legend = Text("", 12, "Muted");
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(10) };
     private List<HistoryPoint> _points = [];
+    private bool _closed;
 
     public UsageWindow(InstanceCard card) : base(L.T("Usage of “{0}”", card.Title), "", 700)
     {
@@ -37,9 +38,9 @@ sealed class UsageWindow : ToolWindow
         };
         Body.Children.Add(frame);
         var keys = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        keys.Children.Add(Key(CpuC, L.T("CPU (% of its CPUs)")));
+        keys.Children.Add(Key(CpuC, card.IsSession ? L.T("CPU (% of the PC)") : L.T("CPU (% of its CPUs)")));
         keys.Children.Add(Key(GpuC, L.T("GPU (%)")));
-        keys.Children.Add(Key(RamC, L.T("RAM (of its maximum)")));
+        keys.Children.Add(Key(RamC, card.IsSession ? L.T("RAM (of the PC)") : L.T("RAM (of its maximum)")));
         keys.Children.Add(Key(Color.FromArgb(0x55, CpuC.R, CpuC.G, CpuC.B), L.T("Someone playing")));
         Body.Children.Add(keys);
         _legend.Margin = new Thickness(0, 0, 0, 14);
@@ -49,8 +50,8 @@ sealed class UsageWindow : ToolWindow
         close.Margin = new Thickness(0);
         Buttons.Children.Add(close);
         _timer.Tick += async (_, _) => await LoadAsync();
-        Loaded += async (_, _) => { await LoadAsync(); _timer.Start(); };
-        Closed += (_, _) => _timer.Stop();
+        Loaded += async (_, _) => { await LoadAsync(); if (!_closed) _timer.Start(); };
+        Closed += (_, _) => { _closed = true; _timer.Stop(); };
     }
 
     private static UIElement Key(Color c, string text)
@@ -63,10 +64,12 @@ sealed class UsageWindow : ToolWindow
 
     private async Task LoadAsync()
     {
+        if (_closed) return;
         var r = await SendAsync(new PipeRequest(Commands.History, _card.Name));
-        if (r is null) return;
+        if (_closed || r is null) return;
         HideStatus();
-        _points = JsonSerializer.Deserialize<List<HistoryPoint>>(r.Message ?? "[]", Protocol.Json) ?? [];
+        try { _points = JsonSerializer.Deserialize<List<HistoryPoint>>(r.Message ?? "[]", Protocol.Json) ?? []; }
+        catch (JsonException ex) { ShowError(L.T("Invalid response: ") + ex.Message); return; }
         Draw();
     }
 
@@ -102,13 +105,15 @@ sealed class UsageWindow : ToolWindow
         }
         if (start is not null) Band(start.Value, pts[^1].T);
 
-        int memMB = (_card.Status?.MemoryGB ?? 8) * 1024;
-        // The service measures CPU as % of the whole PC; here it is shown over its own virtual CPUs, like the card.
-        double scale = _card.Status?.Cpu is int vc && vc > 0 ? Environment.ProcessorCount / (double)vc : 1;
+        double memMB = _card.IsSession
+            ? Math.Max(1024, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024.0 * 1024.0))
+            : (_card.Status?.MemoryGB ?? 8) * 1024.0;
+        // The service measures CPU as % of the whole PC; for VMs it is shown over its own virtual CPUs, like the card.
+        double scale = !_card.IsSession && _card.Status?.Cpu is int vc && vc > 0 ? Environment.ProcessorCount / (double)vc : 1;
         double? Cpu(HistoryPoint p) => p.Cpu is double c ? Math.Min(100, c * scale) : null;
         Series(pts, p => Cpu(p) / 100, CpuC, X, Y);
         Series(pts, p => p.Gpu / 100, GpuC, X, Y);
-        Series(pts, p => p.RamMB is long mb ? mb / (double)memMB : null, RamC, X, Y);
+        Series(pts, p => p.RamMB is long mb ? mb / memMB : null, RamC, X, Y);
 
         var win = pts.Where(p => p.T >= from).ToList();
         string Avg(Func<HistoryPoint, double?> f) { var v = win.Select(f).Where(x => x is not null).ToList(); return v.Count == 0 ? "–" : v.Average()!.Value.ToString("0", L.Culture); }

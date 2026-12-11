@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using LumenBox.Core;
@@ -30,6 +32,9 @@ sealed class WebPanel(Settings settings, ServiceCore core)
     // One login at a time: the limit check and the recorded failure must not be overtaken by a parallel request.
     private readonly SemaphoreSlim _loginGate = new(1, 1);
     private static readonly HttpClient Thumbs = new() { Timeout = TimeSpan.FromSeconds(6) };
+    private static readonly ConcurrentDictionary<string, Catalog> Catalogs = new(StringComparer.OrdinalIgnoreCase);
+
+    private static Catalog GetCatalog(string code) => Catalogs.GetOrAdd(L.Normalize(code), c => new Catalog(c));
 
     private sealed class Config
     {
@@ -45,7 +50,11 @@ sealed class WebPanel(Settings settings, ServiceCore core)
     {
         try
         {
-            if (File.Exists(FilePath)) _cfg = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Protocol.Json) ?? new();
+            if (File.Exists(FilePath))
+            {
+                RestrictToAdmins(FilePath);
+                _cfg = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Protocol.Json) ?? new();
+            }
         }
         catch (Exception ex) { Log.Warn("I couldn't read the web panel settings: " + ex.Message); }
         if (_cfg.Enabled && _cfg.Hash is not null) Listen();
@@ -80,9 +89,11 @@ sealed class WebPanel(Settings settings, ServiceCore core)
             if (next.Enabled && next.Hash is null) return "Choose a password for the web panel.";
             try
             {
+                Directory.CreateDirectory(settings.StorageRoot);
                 var tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(next, Protocol.Json));
+                WriteAdminOnlyFile(tmp, JsonSerializer.Serialize(next, Protocol.Json));
                 File.Move(tmp, FilePath, overwrite: true);
+                RestrictToAdmins(FilePath);
             }
             catch (Exception ex) { return "I couldn't save the settings: " + ex.Message; }
             bool restart = next.Port != _cfg.Port || next.Enabled != _cfg.Enabled;
@@ -103,9 +114,10 @@ sealed class WebPanel(Settings settings, ServiceCore core)
     private void Listen()
     {
         _error = null;
+        HttpListener? l = null;
         try
         {
-            var l = new HttpListener();
+            l = new HttpListener();
             l.Prefixes.Add($"http://+:{_cfg.Port}/");
             l.Start();
             _listener = l;
@@ -116,19 +128,47 @@ sealed class WebPanel(Settings settings, ServiceCore core)
         }
         catch (Exception ex)
         {
+            try { l?.Close(); } catch { }
             _listener = null;
             _error = $"I couldn't open the web panel on port {_cfg.Port}: {ex.Message}";
             Log.Warn(_error);
         }
     }
 
-    private void StopListening()
+    private void StopListening(bool removeFirewall = true)
     {
         try { _cts?.Cancel(); } catch { }
+        try { _cts?.Dispose(); } catch { }
+        _cts = null;
         try { _listener?.Close(); } catch { }
         _listener = null;
-        RemoveFirewall();
+        if (removeFirewall) RemoveFirewall();
     }
+
+    /// <summary>Stops the HTTP listener cleanly when the service shuts down (keeps the saved firewall rule intact).</summary>
+    public void StopForShutdown()
+    {
+        lock (_gate) StopListening(removeFirewall: false);
+    }
+
+    private static FileSecurity BuildAdminOnlyFileSecurity()
+    {
+        var sec = new FileSecurity();
+        sec.SetAccessRuleProtection(true, false);
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        return sec;
+    }
+
+    private static void WriteAdminOnlyFile(string path, string content)
+    {
+        using var fs = FileSystemAclExtensions.Create(new FileInfo(path), FileMode.Create, FileSystemRights.Write | FileSystemRights.Read,
+            FileShare.None, 4096, FileOptions.None, BuildAdminOnlyFileSecurity());
+        fs.Write(new UTF8Encoding(false).GetBytes(content));
+    }
+
+    private static void RestrictToAdmins(string path) =>
+        new FileInfo(path).SetAccessControl(BuildAdminOnlyFileSecurity());
 
     private static void SetFirewall(int port)
     {
@@ -169,7 +209,7 @@ sealed class WebPanel(Settings settings, ServiceCore core)
         res.Headers["Referrer-Policy"] = "no-referrer";
         res.Headers["Cache-Control"] = "no-store";
         var path = req.Url?.AbsolutePath ?? "/";
-        var cat = new Catalog(PickLanguage(req));
+        var cat = GetCatalog(PickLanguage(req));
 
         switch (path)
         {
@@ -280,6 +320,16 @@ sealed class WebPanel(Settings settings, ServiceCore core)
                 lock (q) { while (q.Count > 0 && now - q.Peek() > TimeSpan.FromMinutes(5)) q.Dequeue(); return q.Count; }
             }
             void Fail(string key) { var q = _fails.GetOrAdd(key, _ => new Queue<DateTime>()); lock (q) q.Enqueue(now); }
+            // Prune expired failure buckets so remote probes cannot grow _fails unboundedly.
+            if (_fails.Count > 100)
+            {
+                foreach (var (k, q) in _fails)
+                {
+                    bool empty;
+                    lock (q) { while (q.Count > 0 && now - q.Peek() > TimeSpan.FromMinutes(5)) q.Dequeue(); empty = q.Count == 0; }
+                    if (empty) _fails.TryRemove(k, out _);
+                }
+            }
             bool remote = who.StartsWith("cf:", StringComparison.Ordinal);
             limited = Recent(who) >= 5 || (remote && Recent("*") >= 20);
             var cfg = _cfg;
@@ -318,6 +368,7 @@ sealed class WebPanel(Settings settings, ServiceCore core)
             {
                 name = i.Name,
                 display = i.DisplayName ?? i.Name,
+                backend = i.Backend,
                 state = i.State,
                 ready = i.Sunshine == SunshineStates.Listening,
                 op = i.Operation is null ? null : cat.T(OperationLabel(i.Operation.Kind)),
@@ -377,7 +428,11 @@ sealed class WebPanel(Settings settings, ServiceCore core)
     {
         var name = ctx.Request.QueryString["name"]?.ToLowerInvariant();
         var def = InstanceStore.IsValidName(name) ? InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name) : null;
-        if (def?.Ip is null || HcsProbe.GetState(def.VmId).State != VmStates.Running) { ctx.Response.StatusCode = 404; ctx.Response.Close(); return; }
+        if (def?.Ip is null || !def.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase)
+            || HcsProbe.GetState(def.VmId).State != VmStates.Running)
+        {
+            ctx.Response.StatusCode = 404; ctx.Response.Close(); return;
+        }
         try
         {
             var jpg = await Thumbs.GetByteArrayAsync($"http://{def.Ip}:47100/shot?w=480");

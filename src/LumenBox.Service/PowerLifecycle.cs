@@ -8,7 +8,7 @@ namespace LumenBox.Service;
 ///   - On shutdown (Preshutdown), it cleanly shuts down every running user, all at once. HCS doesn't save the VMs: otherwise they are cut off.
 ///   - On start, it starts the ones marked "Start with Windows", staggered (30 s and then 20 s between each).
 /// </summary>
-sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore autoStart)
+sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore autoStart, SessionEngine sessions)
 {
     /// <summary>Maximum time to shut them all down. Install-App sets the service PreshutdownTimeout a bit above it.</summary>
     public static readonly TimeSpan ShutdownBudget = TimeSpan.FromMinutes(6);
@@ -18,7 +18,7 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
     private int _shuttingDown;
     public bool ShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
 
-    // ───────────────────────── Apagado ─────────────────────────
+    // ───────────────────────── Shutdown ─────────────────────────
 
     /// <summary>
     /// Shuts down the running users. <paramref name="only"/> = null: all of them (PC shutdown); otherwise, only those (test).
@@ -28,7 +28,7 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
     {
         var started = DateTime.UtcNow;
         var defs = InstanceStore.LoadAll(settings.StorageRoot)
-            .Where(d => d.Error is null && d.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase))
+            .Where(d => d.Error is null && (d.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase) || d.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase)))
             .Where(d => only is null || only.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
             .ToList();
         var names = defs.Select(d => d.Name).ToList();
@@ -36,7 +36,10 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
         ops.Block(names, reason == "test" ? "shutdown test in progress." : "the PC is shutting down.");
         try
         {
-            var targets = defs.Where(d => ops.GetRunning(d.Name) is not null || HcsProbe.GetState(d.VmId).State != VmStates.Off).ToList();
+            bool NeedsShutdown(InstanceDef d) => d.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase)
+                ? SessionProbe.GetState(d.WindowsUser).State != VmStates.Off || sessions.HasRuntime(d.Name)
+                : HcsProbe.GetState(d.VmId).State != VmStates.Off;
+            var targets = defs.Where(d => ops.GetRunning(d.Name) is not null || NeedsShutdown(d)).ToList();
             if (targets.Count == 0)
             {
                 Log.Info($"Shutdown ({reason}): no user is on.");
@@ -44,8 +47,10 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
             }
             Log.Info($"Shutdown ({reason}): shutting down {string.Join(", ", targets.Select(t => t.Name))} at once (max. {ShutdownBudget.TotalMinutes:0} min).");
             using var budget = new CancellationTokenSource(ShutdownBudget);
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
             var tasks = targets.Select(d => (d.Name, Task: ShutdownOneAsync(d, budget.Token))).ToList();
-            await Task.WhenAny(Task.WhenAll(tasks.Select(t => t.Task)), Task.Delay(ShutdownBudget)).ConfigureAwait(false);
+            await Task.WhenAny(Task.WhenAll(tasks.Select(t => t.Task)), Task.Delay(ShutdownBudget, delayCts.Token)).ConfigureAwait(false);
+            delayCts.Cancel();
             var lines = tasks.Select(t => $"{t.Name}: {(t.Task.IsCompletedSuccessfully ? t.Task.Result : "didn't finish in time")}").ToList();
             var summary = string.Join(" | ", lines);
             Log.Info($"Shutdown ({reason}) finished in {(DateTime.UtcNow - started).TotalSeconds:0} s. {summary}");
@@ -90,8 +95,15 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
             await ops.CancelAsync(d.Name + "|" + OperationKinds.Pair, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             await ops.CancelAsync(d.Name + "|" + OperationKinds.Rescue, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
-            if (HcsProbe.GetState(d.VmId).State == VmStates.Off) return "off";
-            var error = ops.TryStart(d.Name, OperationKinds.Stop, null, out var task);
+            bool isSession = d.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
+            bool alreadyOff = isSession
+                ? SessionProbe.GetState(d.WindowsUser).State == VmStates.Off && !sessions.HasRuntime(d.Name)
+                : HcsProbe.GetState(d.VmId).State == VmStates.Off;
+            if (alreadyOff) return "off";
+            Task<OperationResult>? task;
+            var error = isSession
+                ? ops.TryStartNative(d.Name, OperationKinds.Stop, (log, ct) => sessions.StopAsync(d, false, log, ct), out task)
+                : ops.TryStart(d.Name, OperationKinds.Stop, null, out task);
             if (error is not null) return "could not be shut down: " + error;
             var r = await task!.WaitAsync(budget).ConfigureAwait(false);
             return r.Message;
@@ -100,7 +112,7 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
         catch (Exception ex) { return "error: " + ex.Message; }
     }
 
-    // ───────────────────────── Arranque ─────────────────────────
+    // ───────────────────────── Startup ─────────────────────────
 
     /// <summary>
     /// When the service starts: if the PC just turned on, it starts the marked ones.
@@ -157,15 +169,20 @@ sealed class PowerLifecycle(Settings settings, Operations ops, AutoStartStore au
     {
         for (int attempt = 1; attempt <= 2; attempt++)
         {
-            var d = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(x => x.Name == name);
+            var d = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (d is null) { Log.Warn($"Start with Windows: '{name}' no longer exists; removing it from the list."); autoStart.Set(name, false); return; }
             if (d.Error is not null) { Log.Warn($"Start with Windows: '{name}' can't be read: {d.Error}"); return; }
-            if (HcsProbe.GetState(d.VmId).State == VmStates.Running) { Log.Info($"Start with Windows: '{name}' was already on."); return; }
-            var error = ops.TryStart(name, OperationKinds.Start, null, out var task);
+            bool isSession = d.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
+            string StateNow() => isSession ? SessionProbe.GetState(d.WindowsUser).State : HcsProbe.GetState(d.VmId).State;
+            if (StateNow() == VmStates.Running) { Log.Info($"Start with Windows: '{name}' was already on."); return; }
+            Task<OperationResult>? task;
+            var error = isSession
+                ? ops.TryStartNative(name, OperationKinds.Start, (log, c) => sessions.StartAsync(d, log, c), out task)
+                : ops.TryStart(name, OperationKinds.Start, null, out task);
             if (error is not null) { Log.Warn($"Start with Windows: couldn't start '{name}': {error}"); return; }
             var r = await task!.ConfigureAwait(false);
             if (r.Ok || ct.IsCancellationRequested || ShuttingDown) return;
-            if (HcsProbe.GetState(d.VmId).State == VmStates.Running) return;   // running even if it never got to "ready": not repeated
+            if (StateNow() == VmStates.Running) return;   // running even if it never got to "ready": not repeated
             if (attempt == 1)
             {
                 Log.Warn($"Start with Windows: '{name}' didn't start ({r.Message}). Retrying in 60 s.");

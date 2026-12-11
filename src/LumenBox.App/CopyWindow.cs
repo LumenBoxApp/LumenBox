@@ -17,7 +17,7 @@ sealed class CopyWindow : ToolWindow
 
     private readonly Kind _kind;
     private readonly string? _source;
-    private readonly IReadOnlyCollection<string> _existing;
+    private readonly HashSet<string> _existing;
     private readonly TextBox _name;
     private readonly TextBlock _nameHint;
     private readonly TextBox? _folder;
@@ -39,7 +39,7 @@ sealed class CopyWindow : ToolWindow
     {
         _kind = kind;
         _source = source;
-        _existing = existingNames;
+        _existing = new HashSet<string>(existingNames, StringComparer.OrdinalIgnoreCase);
         Subtitle.Text = kind switch
         {
             Kind.Template => L.T("It starts with everything the template has installed."),
@@ -136,7 +136,8 @@ sealed class CopyWindow : ToolWindow
         var r = await SendAsync(new PipeRequest(Commands.BackupInfo) { BackupPath = dlg.FolderName });
         Busy = false;
         if (r is null) { _backupInfo.Text = ""; Validate(); return; }
-        _backup = JsonSerializer.Deserialize<BackupInfo>(r.Message ?? "{}", Protocol.Json);
+        try { _backup = JsonSerializer.Deserialize<BackupInfo>(r.Message ?? "{}", Protocol.Json); }
+        catch (JsonException ex) { ShowError(L.T("Invalid response: ") + ex.Message); _backupInfo.Text = ""; Validate(); return; }
         if (_backup is null) { Validate(); return; }
         var parts = new List<string> { L.T("User “{0}”", _backup.Name), _backup.CreatedUtc.ToLocalTime().ToString("g", L.Culture) };
         if (_backup.SizeGB is double gb) parts.Add(L.T("{0} GB", gb.ToString("0.0", L.Culture)));

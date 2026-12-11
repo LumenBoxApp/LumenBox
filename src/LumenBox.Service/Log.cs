@@ -10,7 +10,17 @@ static class Log
     public static void Init(string storageRoot)
     {
         _dir = Path.Combine(storageRoot, "logs", "service");
-        try { Directory.CreateDirectory(_dir); } catch { _dir = null; }
+        try
+        {
+            Directory.CreateDirectory(_dir);
+            var cutoff = DateTime.UtcNow.AddDays(-30);
+            foreach (var f in Directory.EnumerateFiles(_dir, "service-*.log"))
+            {
+                try { if (File.GetLastWriteTimeUtc(f) < cutoff) File.Delete(f); }
+                catch { }
+            }
+        }
+        catch { _dir = null; }
     }
 
     public static void Info(string message) => Write("INFO", message);

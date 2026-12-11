@@ -18,7 +18,7 @@
             </StackPanel>
         </StackPanel>
 
-        <!-- Pasos -->
+        <!-- Steps -->
         <Border CornerRadius="12" Padding="14,12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,0,18">
             <StackPanel>
                 <StackPanel.Resources>

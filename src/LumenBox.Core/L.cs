@@ -20,11 +20,12 @@ public static class L
         ("de", "Deutsch"), ("ru", "Русский"), ("zh", "简体中文"),
     ];
 
-    private static Dictionary<string, string> _map = new(StringComparer.Ordinal);
-    private static List<(Regex Re, string Value)> _patterns = [];
+    private sealed record State(string Code, CultureInfo Culture, Dictionary<string, string> Map, List<(Regex Re, string Value)> Patterns);
 
-    public static string Current { get; private set; } = "en";
-    public static CultureInfo Culture { get; private set; } = CultureInfo.GetCultureInfo("en-US");
+    private static volatile State _state = new("en", CultureInfo.GetCultureInfo("en-US"), new(StringComparer.Ordinal), []);
+
+    public static string Current => _state.Code;
+    public static CultureInfo Culture => _state.Culture;
 
     /// <summary>Normalizes a code ("es-ES" → "es"); unknown → "en".</summary>
     public static string Normalize(string? code)
@@ -36,10 +37,10 @@ public static class L
 
     public static void Set(string? code)
     {
-        Current = Normalize(code);
-        Culture = CultureOf(Current);
-        _map = Current == "en" ? new(StringComparer.Ordinal) : Load(Current);
-        _patterns = Patterns(_map);
+        var current = Normalize(code);
+        var culture = CultureOf(current);
+        var map = current == "en" ? new Dictionary<string, string>(StringComparer.Ordinal) : Load(current);
+        _state = new State(current, culture, map, Patterns(map));
     }
 
     public static CultureInfo CultureOf(string code) => code switch
@@ -61,7 +62,7 @@ public static class L
         {
             if (!k.Contains('{')) continue;
             var rx = "^" + Regex.Replace(Regex.Escape(k), @"\\{(\d+)(?::[^}]*)?}", m => $"(?<p{m.Groups[1].Value}>.+?)") + "$";
-            try { patterns.Add((new Regex(rx, RegexOptions.Singleline | RegexOptions.CultureInvariant), v)); } catch (ArgumentException) { }
+            try { patterns.Add((new Regex(rx, RegexOptions.Singleline | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)), v)); } catch (ArgumentException) { }
         }
         return patterns.OrderByDescending(p => p.Item1.ToString().Length).ToList();
     }
@@ -80,40 +81,48 @@ public static class L
     }
 
     /// <summary>Translates a fixed text.</summary>
-    public static string T(string en) => _map.TryGetValue(en, out var t) ? t : en;
+    public static string T(string en) => _state.Map.TryGetValue(en, out var t) ? t : en;
 
     /// <summary>Translates a text with placeholders and fills them in.</summary>
     public static string T(string en, params object?[] args)
     {
-        var f = T(en);
-        try { return string.Format(Culture, f, args); }
-        catch (FormatException) { return string.Format(Culture, en, args); }
+        var s = _state;
+        var f = s.Map.TryGetValue(en, out var t) ? t : en;
+        try { return string.Format(s.Culture, f, args); }
+        catch (FormatException) { return string.Format(s.Culture, en, args); }
     }
 
     /// <summary>
     /// Translates a message that arrived already written (from the service or the module): exact match, then keys with
     /// placeholders, then line by line. Whatever has no translation stays as it is (English).
     /// </summary>
-    public static string Translate(string? message) => Translate(message, Current, _map, _patterns);
-
-    internal static string Translate(string? message, string code, Dictionary<string, string> map, List<(Regex Re, string Value)> patterns)
+    public static string Translate(string? message)
     {
-        if (string.IsNullOrEmpty(message) || code == "en") return message ?? "";
+        var s = _state;
+        return Translate(message, s.Code, s.Map, s.Patterns);
+    }
+
+    internal static string Translate(string? message, string code, Dictionary<string, string> map, List<(Regex Re, string Value)> patterns, int depth = 0)
+    {
+        if (string.IsNullOrEmpty(message) || code == "en" || depth > 8) return message ?? "";
         if (map.TryGetValue(message, out var t)) return t;
         var trimmed = message.Trim();
         if (trimmed != message && map.TryGetValue(trimmed, out t)) return t;
         foreach (var (re, v) in patterns)
         {
-            var m = re.Match(message);
+            Match m;
+            try { m = re.Match(message); }
+            catch (RegexMatchTimeoutException) { continue; }
             if (!m.Success) continue;
             return Regex.Replace(v, @"\{(\d+)(?::[^}]*)?}", p =>
             {
                 var g = m.Groups["p" + p.Groups[1].Value];
-                return g.Success ? Translate(g.Value, code, map, patterns) : p.Value;
+                if (!g.Success) return p.Value;
+                return g.Value == message ? g.Value : Translate(g.Value, code, map, patterns, depth + 1);
             });
         }
         if (message.Contains('\n'))
-            return string.Join('\n', message.Split('\n').Select(line => line.Length == 0 ? line : Translate(line, code, map, patterns)));
+            return string.Join('\n', message.Split('\n').Select(line => line.Length == 0 ? line : Translate(line, code, map, patterns, depth + 1)));
         return message;
     }
 }

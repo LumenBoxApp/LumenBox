@@ -28,7 +28,7 @@
                         </Ellipse>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
                             <TextBlock x:Name="ServiceTitle" Text="{l:T 'Service'}" FontSize="12" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="ServiceText" Text="{l:T 'Connecting…'}" FontSize="11" Foreground="{StaticResource Muted}" MaxWidth="300" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="ServiceText" Text="{l:T 'Connecting…'}" FontSize="11" Foreground="{StaticResource Muted}" MaxWidth="200" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                         <Border Width="1" Background="{StaticResource Line}" Margin="0,4,4,4"/>
                         <Button x:Name="SvcStart" Style="{StaticResource GhostButton}" Padding="9,6" Margin="0" Click="SvcStart_Click"
@@ -224,6 +224,14 @@
                     <TextBlock Text="{l:T 'Library and templates'}"/>
                 </StackPanel>
             </Button>
+            <Button x:Name="ControllersButton" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="0,0,8,0" Padding="12,7"
+                    Click="Controllers_Click" AutomationProperties.Name="{l:T 'Controllers'}"
+                    ToolTip="{l:T 'Per-session controller isolation (physical and ViGEmBus)'}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7FC;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                    <TextBlock Text="{l:T 'Controllers'}"/>
+                </StackPanel>
+            </Button>
             <TextBlock Text="{l:T 'Users'}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
 
@@ -246,11 +254,11 @@
                             <TextBlock Text="{l:T 'Set up this PC'}" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
                         <TextBlock Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="20"
-                                   Text="{l:T 'Before creating users, LumenBox needs a base Windows 11 image they all come from. It is done only once, with the official Windows 11 ISO (any language works; the Pro edition is used). It takes 10 to 30 minutes and about 20 GB.'}"/>
+                                   Text="{l:T 'To create isolated virtual machines (VMs), LumenBox needs a base Windows 11 image they all come from. It is done only once, with the official Windows 11 ISO (any language works; the Pro edition is used). It takes 10 to 30 minutes and about 20 GB. You can already create Windows user sessions with “New user” without setting this up.'}"/>
                         <TextBlock Style="{StaticResource Label}" Text="{l:T 'WINDOWS 11 ISO'}" Margin="0,18,0,6"/>
                         <DockPanel>
                             <Button x:Name="SetupBrowse" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Margin="8,0,0,0" Padding="12,7" Click="SetupBrowse_Click" Content="{l:T 'Choose…'}"/>
-                            <TextBox x:Name="SetupIso" Style="{StaticResource Field}" IsReadOnly="True"/>
+                            <TextBox x:Name="SetupIso" Style="{StaticResource Field}" Margin="0" IsReadOnly="True"/>
                         </DockPanel>
                         <TextBlock Margin="0,8,0,0" FontSize="12">
                             <Hyperlink x:Name="SetupDownload" Foreground="{StaticResource Cyan}" Click="SetupDownload_Click"><Run Text="{l:T 'Don’t have it? Download it free from Microsoft (Windows 11, “Download Windows 11 Disk Image (ISO)”)'}"/></Hyperlink>
@@ -281,14 +289,14 @@
                                 <!-- Color glow when running -->
                                 <Border CornerRadius="18" Background="{StaticResource Panel}" Opacity="{Binding GlowOpacity}">
                                     <Border.Effect>
-                                        <DropShadowEffect Color="{StaticResource BlendColor}" BlurRadius="28" ShadowDepth="0" Opacity="0.35"/>
+                                        <DropShadowEffect Color="{Binding GlowColor}" BlurRadius="28" ShadowDepth="0" Opacity="0.35"/>
                                     </Border.Effect>
                                 </Border>
                                 <Border CornerRadius="18" Background="{StaticResource CardBackground}" BorderThickness="1" BorderBrush="{Binding CardBorder}">
                                     <Grid>
                                         <!-- Color line at the top -->
                                         <Border Height="3" VerticalAlignment="Top" Margin="24,0" CornerRadius="0,0,3,3"
-                                                Background="{StaticResource BrandGradientH}" Opacity="{Binding AccentOpacity}"/>
+                                                Background="{Binding AccentBrush}" Opacity="{Binding AccentOpacity}"/>
                                         <Grid Margin="20,20,20,18">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="0.85*" MinWidth="280" MaxWidth="460"/>
@@ -365,10 +373,10 @@
                                                 <!-- Card header -->
                                                 <DockPanel Margin="0,0,0,14">
                                                     <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE712;" FontSize="14" Margin="4,0,-6,0"
-                                                            ToolTip="{l:T 'More: snapshots, copies, backups, limits, game library, usage…'}" AutomationProperties.Name="{l:T 'More'}"
+                                                            ToolTip="{Binding MoreToolTip}" AutomationProperties.Name="{l:T 'More'}"
                                                             IsEnabled="{Binding CanMore}" Tag="{Binding}" Click="More_Click" VerticalAlignment="Center"/>
                                                     <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE74D;" FontSize="13" Margin="6,0,0,0"
-                                                            Foreground="#FF8FA3" ToolTip="{l:T 'Delete this user and all its data'}" AutomationProperties.Name="{l:T 'Delete user'}"
+                                                            Foreground="#FF8FA3" ToolTip="{Binding DeleteToolTip}" AutomationProperties.Name="{l:T 'Delete user'}"
                                                             IsEnabled="{Binding CanDelete}" Tag="{Binding}" Click="Delete_Click" VerticalAlignment="Center"/>
                                                     <Border DockPanel.Dock="Right" CornerRadius="12" Padding="10,4" VerticalAlignment="Center" Background="{Binding StateBg}">
                                                         <StackPanel Orientation="Horizontal">
@@ -380,7 +388,7 @@
                                                             <TextBlock Text="{Binding StateText}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StateBrush}"/>
                                                         </StackPanel>
                                                     </Border>
-                                                    <Border Width="44" Height="44" CornerRadius="13" Margin="0,0,12,0" Background="{StaticResource BrandGradient}" VerticalAlignment="Top">
+                                                    <Border Width="44" Height="44" CornerRadius="13" Margin="0,0,12,0" Background="{Binding AvatarBrush}" VerticalAlignment="Top">
                                                         <TextBlock Text="{Binding Initial}" FontSize="19" FontWeight="Bold" Foreground="White"
                                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
@@ -393,7 +401,7 @@
                                                                     IsEnabled="{Binding CanRename}" Tag="{Binding}" Click="Rename_Click"/>
                                                         </StackPanel>
                                                         <TextBlock Text="{Binding InternalNameText}" Visibility="{Binding InternalNameVisibility}" FontSize="11" Foreground="{StaticResource Muted}"/>
-                                                        <TextBlock Text="{Binding SubtitleText}" FontSize="11.5" Foreground="{StaticResource Muted}"/>
+                                                        <TextBlock Text="{Binding SubtitleText}" FontSize="11.5" Foreground="{Binding SubtitleBrush}"/>
                                                         <TextBlock Text="{Binding ExtrasText}" Visibility="{Binding ExtrasVisibility}" FontSize="11" Foreground="{StaticResource Cyan}" Opacity="0.85" TextWrapping="Wrap"/>
                                                     </StackPanel>
                                                 </DockPanel>
@@ -430,9 +438,9 @@
                                                     </Grid.RowDefinitions>
                                                     <!-- CPU -->
                                                     <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,12">
-                                                        <DockPanel Margin="0,0,0,4">
+                                                        <DockPanel Margin="0,0,0,4" MinHeight="22">
                                                             <Button DockPanel.Dock="Right" Style="{StaticResource MiniButton}"
-                                                                    IsEnabled="{Binding CanEditResources}" Tag="{Binding}" Click="Resources_Click"
+                                                                    Visibility="{Binding VmOnlyVisibility}" IsEnabled="{Binding CanEditResources}" Tag="{Binding}" Click="Resources_Click"
                                                                     AutomationProperties.Name="{l:T 'Change RAM and CPU'}" ToolTip="{l:T 'Change its maximum RAM and CPUs (if it is on, it restarts)'}">
                                                                 <StackPanel Orientation="Horizontal">
                                                                     <TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,1,5,0"/>
@@ -454,9 +462,9 @@
                                                     </StackPanel>
                                                     <!-- RAM -->
                                                     <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,12">
-                                                        <DockPanel Margin="0,0,0,4">
+                                                        <DockPanel Margin="0,0,0,4" MinHeight="22">
                                                             <Button DockPanel.Dock="Right" Style="{StaticResource MiniButton}"
-                                                                    IsEnabled="{Binding CanOptimize}" Tag="{Binding}" Click="Optimize_Click"
+                                                                    Visibility="{Binding VmOnlyVisibility}" IsEnabled="{Binding CanOptimize}" Tag="{Binding}" Click="Optimize_Click"
                                                                     AutomationProperties.Name="{l:T 'Free RAM'}" ToolTip="{l:T 'Gives back to the PC the RAM its Windows no longer uses (without shutting it down; a few seconds)'}">
                                                                 <StackPanel Orientation="Horizontal">
                                                                     <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,1,5,0"/>
@@ -471,20 +479,20 @@
                                                     </StackPanel>
                                                     <!-- Disk -->
                                                     <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
-                                                        <DockPanel Margin="0,0,0,4">
+                                                        <DockPanel Margin="0,0,0,4" MinHeight="22">
                                                             <Button DockPanel.Dock="Right" Style="{StaticResource MiniButton}"
-                                                                    IsEnabled="{Binding CanResize}" Tag="{Binding}" Click="Resize_Click"
+                                                                    Visibility="{Binding VmOnlyVisibility}" IsEnabled="{Binding CanResize}" Tag="{Binding}" Click="Resize_Click"
                                                                     AutomationProperties.Name="{l:T 'Enlarge disk'}" ToolTip="{l:T 'Enlarge its disk (C:)'}">
                                                                 <StackPanel Orientation="Horizontal">
                                                                     <TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,1,5,0"/>
                                                                     <TextBlock Text="{l:T 'Enlarge'}" FontSize="11"/>
                                                                 </StackPanel>
                                                             </Button>
-                                                            <TextBlock Style="{StaticResource Label}" Text="{l:T 'C: DISK'}" VerticalAlignment="Center" Margin="0"/>
+                                                            <TextBlock Style="{StaticResource Label}" Text="{Binding DiskLabel}" VerticalAlignment="Center" Margin="0"/>
                                                         </DockPanel>
                                                         <TextBlock Style="{StaticResource Value}" Text="{Binding DiskText}" FontSize="13" Margin="0,0,0,7" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                                                        ToolTip="{Binding DiskDetail}"/>
-                                                        <ProgressBar Style="{StaticResource Meter}" Value="{Binding DiskFraction, Mode=OneWay}"/>
+                                                        <ProgressBar Style="{StaticResource Meter}" Value="{Binding DiskFraction, Mode=OneWay}" Visibility="{Binding VmOnlyVisibility}"/>
                                                     </StackPanel>
                                                 </Grid>
 
@@ -497,7 +505,7 @@
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel>
-                                                            <TextBlock Style="{StaticResource Label}" Text="{l:T 'INTERNAL NETWORK'}"/>
+                                                            <TextBlock Style="{StaticResource Label}" Text="{Binding NetworkLabel}"/>
                                                             <TextBlock Style="{StaticResource Mono}" Text="{Binding AddressText}" FontSize="12"/>
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" Margin="10,0,0,0">
@@ -558,7 +566,7 @@
                                                             <TextBlock Text="{l:T 'Pair'}"/>
                                                         </StackPanel>
                                                     </Button>
-                                                    <Button IsEnabled="{Binding CanFriends}" Tag="{Binding}" Click="Friends_Click"
+                                                    <Button Visibility="{Binding VmOnlyVisibility}" IsEnabled="{Binding CanFriends}" Tag="{Binding}" Click="Friends_Click"
                                                             AutomationProperties.Name="{l:T 'Play with friends'}"
                                                             ToolTip="{l:T 'So your friends can play on this user from their home: turns on Cloudflare WARP inside it and creates an invitation (.zip) that installs and pairs everything by itself.'}">
                                                         <StackPanel Orientation="Horizontal">
@@ -566,7 +574,7 @@
                                                             <TextBlock Text="{Binding FriendsText}"/>
                                                         </StackPanel>
                                                     </Button>
-                                                    <Button IsEnabled="{Binding CanRescue}" Tag="{Binding}" Click="Rescue_Click"
+                                                    <Button Visibility="{Binding VmOnlyVisibility}" IsEnabled="{Binding CanRescue}" Tag="{Binding}" Click="Rescue_Click"
                                                             AutomationProperties.Name="{l:T 'Rescue'}"
                                                             ToolTip="{l:T 'If you can’t get in through Moonlight: see its screen and use it with mouse and keyboard, restart Sunshine, sign out or close hung programs.'}">
                                                         <StackPanel Orientation="Horizontal">

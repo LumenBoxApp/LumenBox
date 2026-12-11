@@ -35,6 +35,7 @@ public partial class RescueWindow : Window
     private readonly HashSet<int> _keysDown = [];
     private readonly HashSet<string> _buttonsDown = [];
     private bool _keySynced;
+    private volatile bool _closed;
 
     public sealed record ProcRow(int Id, string Name, string Detail, string Tip);
 
@@ -48,24 +49,26 @@ public partial class RescueWindow : Window
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
         Loaded += async (_, _) =>
         {
-            _ = Task.Run(() => SenderLoopAsync(_cts.Token));
-            _ = ScreenLoopAsync(_cts.Token);
+            var senderTask = Task.Run(() => SenderLoopAsync(_cts.Token));
+            var screenTask = ScreenLoopAsync(_cts.Token);
+            _ = Task.WhenAll(senderTask, screenTask).ContinueWith(_ => { _cts.Dispose(); _signal.Dispose(); }, TaskScheduler.Default);
             await LoadKeyAsync();
-            Screen.Focus();
+            if (!_closed) Screen.Focus();
         };
         Closed += (_, _) =>
         {
+            _closed = true;
             // Whatever is still pressed is released before closing (otherwise a key would stay "stuck" inside).
             ReleaseAll();
             string body;
             lock (_pending) { body = string.Join("\n", _pending); _pending.Clear(); }
-            _cts.Cancel();
+            try { _cts.Cancel(); } catch { }
             if (body.Length > 0 && _key is not null) _ = PostAsync(body, CancellationToken.None, retry: false);
         };
         Deactivated += (_, _) => ReleaseAll();
     }
 
-    // ───────── Pantalla ─────────
+    // ───────── Screen ─────────
 
     private async Task ScreenLoopAsync(CancellationToken ct)
     {
@@ -123,7 +126,7 @@ public partial class RescueWindow : Window
         CenterText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    // ───────── Clave ─────────
+    // ───────── Key ─────────
 
     private async Task LoadKeyAsync()
     {
@@ -168,6 +171,13 @@ public partial class RescueWindow : Window
         }
     }
 
+    private void OnUi(Action action)
+    {
+        if (_closed) return;
+        try { Dispatcher.BeginInvoke(() => { if (!_closed) action(); }); }
+        catch { }
+    }
+
     private async Task PostAsync(string body, CancellationToken ct, bool retry)
     {
         try
@@ -181,13 +191,13 @@ public partial class RescueWindow : Window
             {
                 // The VM doesn't have the key (or has another one): the service copies it through WinRM and it is retried once.
                 _keySynced = true;
-                Dispatcher.Invoke(() => SetAction(L.T("Copying the mouse and keyboard key to its Windows…"), Warn));
+                OnUi(() => SetAction(L.T("Copying the mouse and keyboard key to its Windows…"), Warn));
                 var s = await PipeClient.SendAsync(new PipeRequest(Commands.Rescue, _name) { Action = RescueActions.SyncKey }, 90_000, ct);
-                Dispatcher.Invoke(() => SetAction(s.Ok ? L.T("Key copied: you can now use mouse and keyboard.") : L.T("I couldn’t copy the key: ") + s.Error, s.Ok ? Ok : Err));
+                OnUi(() => SetAction(s.Ok ? L.T("Key copied: you can now use mouse and keyboard.") : L.T("I couldn’t copy the key: ") + s.Error, s.Ok ? Ok : Err));
                 if (s.Ok) await PostAsync(body, ct, retry: false);
                 return;
             }
-            Dispatcher.Invoke(() => SetAction(why switch
+            OnUi(() => SetAction(why switch
             {
                 "no key" or "wrong key" => L.T("Its Windows doesn’t accept the app’s mouse and keyboard (key). Try closing and reopening this window."),
                 "unknown command: m" or "this LumenShot is not the system one" => L.T("Its LumenShot is old: update its system to be able to control it from here."),
@@ -197,7 +207,7 @@ public partial class RescueWindow : Window
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ServiceUnavailableException)
         {
-            Dispatcher.Invoke(() => StatusText.Text = L.T("Mouse and keyboard aren’t getting through: its Windows isn’t responding right now"));
+            OnUi(() => StatusText.Text = L.T("Mouse and keyboard aren’t getting through: its Windows isn’t responding right now"));
         }
     }
 
@@ -338,7 +348,7 @@ public partial class RescueWindow : Window
             if (!r.Ok) SetAction("✖  " + (r.Error ?? L.T("It didn’t work.")), Err);
             return r;
         }
-        catch (ServiceUnavailableException ex) { SetAction("✖  " + ex.Message, Err); return null; }
+        catch (Exception ex) { SetAction("✖  " + ex.Message, Err); return null; }
         finally { foreach (var b in new[] { SunshineBtn, LogoffBtn, RebootBtn, ProcsBtn }) b.IsEnabled = true; }
     }
 

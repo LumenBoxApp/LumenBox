@@ -49,7 +49,8 @@ sealed class MoveWindow : ToolWindow
         HideStatus();
         Busy = true;
         // null = the data folder's drive.
-        var letter = _drive.Value ?? MainWindow.Drives.First(d => d.IsDataDrive).Letter.TrimEnd(':');
+        var letter = _drive.Value ?? (MainWindow.Drives.FirstOrDefault(d => d.IsDataDrive) ?? MainWindow.Drives.FirstOrDefault())?.Letter.TrimEnd(':');
+        if (string.IsNullOrEmpty(letter)) { Busy = false; ShowError(L.T("This PC has no other fixed drive with NTFS or ReFS.")); return; }
         var r = await SendAsync(new PipeRequest(Commands.Move, _card.Name) { Drive = letter });
         Busy = false;
         if (r is not null) DialogResult = true;

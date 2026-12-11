@@ -17,7 +17,7 @@ namespace LumenBox.Service;
 /// And it listens for Moonlight's Wake-on-LAN (UDP 9 and 47009): a magic packet with a user's MAC starts it, if it has
 /// "Start on demand" on.
 /// </summary>
-sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore store)
+sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore store, SessionEngine sessions, GamepadIsolator gamepads) : IDisposable
 {
     private static readonly TimeSpan Every = TimeSpan.FromSeconds(10);
     private const int MaxPoints = 6 * 360;   // 6 h, one every 10 s
@@ -28,7 +28,10 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
     private readonly ConcurrentDictionary<string, Queue<HistoryPoint>> _history = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, UserWatch> _watch = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _lastWake = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (DateTime WindowStartUtc, int Count, DateTime LastAttemptUtc)> _sessionRecoveries = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(2) };
+
+    public void Dispose() => _probe.Dispose();
 
     private sealed class UserWatch
     {
@@ -70,46 +73,103 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
         }
     }
 
+    private static bool IsSession(InstanceDef d) => d.Backend.Equals(Backends.Session, StringComparison.OrdinalIgnoreCase);
+
     private async Task TickAsync(CancellationToken ct)
     {
         var defs = InstanceStore.LoadAll(settings.StorageRoot)
-            .Where(d => d.Error is null && d.Backend.Equals("Hcs", StringComparison.OrdinalIgnoreCase)).ToList();
-        var running = defs.Where(d => HcsProbe.GetState(d.VmId).State == VmStates.Running).ToList();
+            .Where(d => d.Error is null && (d.Backend.Equals(Backends.Hcs, StringComparison.OrdinalIgnoreCase) || IsSession(d)))
+            .ToList();
+
+        var running = new List<InstanceDef>();
+        var runningVms = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var runningSessions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var d in defs)
+        {
+            if (IsSession(d))
+            {
+                var st = SessionProbe.GetState(d.WindowsUser);
+                if (st.State == VmStates.Running && st.SessionId is int sid && sid > 0)
+                {
+                    running.Add(d);
+                    runningSessions[d.Name] = sid;
+                }
+            }
+            else if (HcsProbe.GetState(d.VmId).State == VmStates.Running)
+            {
+                running.Add(d);
+                runningVms[d.Name] = d.VmId;
+            }
+        }
         var now = DateTime.UtcNow;
 
         // Users no longer running (or deleted) start from scratch next time.
-        foreach (var name in _watch.Keys.Where(n => !running.Any(d => d.Name == n)).ToList()) _watch.TryRemove(name, out _);
-        foreach (var name in _history.Keys.Where(n => !defs.Any(d => d.Name == n)).ToList()) _history.TryRemove(name, out _);
+        foreach (var name in _watch.Keys.Where(n => !running.Any(d => d.Name.Equals(n, StringComparison.OrdinalIgnoreCase))).ToList()) _watch.TryRemove(name, out _);
+        foreach (var name in _history.Keys.Where(n => !defs.Any(d => d.Name.Equals(n, StringComparison.OrdinalIgnoreCase))).ToList()) _history.TryRemove(name, out _);
 
-        var samples = _probe.Measure(running.ToDictionary(d => d.Name, d => d.VmId, StringComparer.OrdinalIgnoreCase));
-        await Task.WhenAll(running.Select(d => PollStatusAsync(d, now, ct)));
+        // Session watchdog + late-install Steam auto-isolation.
+        foreach (var d in defs)
+        {
+            if (!IsSession(d)) continue;
+            if (runningSessions.ContainsKey(d.Name) && !string.IsNullOrWhiteSpace(d.WindowsUser)
+                && !SteamIsolation.IsIsolatedForUser(d.Name, settings.StorageRoot) && SteamIsolation.HasHostSteam())
+            {
+                SteamIsolation.EnsureIsolated(d.Name, d.WindowsUser, settings.StorageRoot, msg => Log.Info($"[{d.Name}] {msg}"));
+            }
+            if (ops.GetRunning(d.Name) is not null || !sessions.NeedsRecovery(d)) continue;
+            var rec = _sessionRecoveries.TryGetValue(d.Name, out var prev) ? prev : (WindowStartUtc: now, Count: 0, LastAttemptUtc: DateTime.MinValue);
+            if (now - rec.WindowStartUtc > TimeSpan.FromMinutes(10)) rec = (now, 0, rec.LastAttemptUtc);
+            if (rec.Count >= 2 || now - rec.LastAttemptUtc < TimeSpan.FromSeconds(60)) continue;
+            _sessionRecoveries[d.Name] = (rec.WindowStartUtc, rec.Count + 1, now);
+            Log.Warn($"Session watchdog: '{d.Name}' dropped its session or Sunshine; recovering (attempt {rec.Count + 1}/2)...");
+            ops.TryStartNative(d.Name, OperationKinds.Start, (log, c) => sessions.StartAsync(d, log, c));
+        }
+
+        var samples = _probe.MeasureAll(runningVms, runningSessions);
+        await Task.WhenAll(running.Select(d => IsSession(d) ? PollSessionStatusAsync(d, now, ct) : PollStatusAsync(d, now, ct)));
+
+        // Reconcile per-session gamepad isolation (physical -> console, virtual ViGEmBus -> streaming Session).
+        var streamingSessions = new Dictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in runningSessions)
+        {
+            if (_watch.TryGetValue(kv.Key, out var w) && w.Stream is not null)
+                streamingSessions[kv.Key] = w.Stream.SinceUtc;
+        }
+        gamepads.Reconcile(runningSessions, streamingSessions);
 
         var onDemand = store.OnDemand();
         foreach (var d in defs)
         {
+            bool isSession = IsSession(d);
             var on = running.Contains(d);
-            var w = on ? _watch[d.Name] : null;
+            var w = on && _watch.TryGetValue(d.Name, out var watch) ? watch : null;
             samples.TryGetValue(d.Name, out var x);
+            long? ramMb = !on ? 0
+                : isSession ? (runningSessions.TryGetValue(d.Name, out var sid) ? SessionProbe.GetSessionRamMB(sid) : null)
+                : RamProbe.GetVmmemMB(d.Name);
             var point = new HistoryPoint
             {
                 T = now,
                 Cpu = on ? x?.CpuPercent : 0,
                 Gpu = on ? x?.GpuPercent : 0,
-                RamMB = on ? RamProbe.GetVmmemMB(d.Name) : 0,
+                RamMB = ramMb,
                 Playing = w?.Stream is not null,
             };
             var q = _history.GetOrAdd(d.Name, _ => new Queue<HistoryPoint>());
             lock (q) { q.Enqueue(point); while (q.Count > MaxPoints) q.Dequeue(); }
             if (w is null) continue;
 
-            ApplyPriority(d, w);
+            if (!isSession) ApplyPriority(d, w);
 
             // Idle: on for its minutes with nobody playing, and no action in progress → clean shutdown.
             if (onDemand.TryGetValue(d.Name, out var od) && od.IdleMinutes > 0 && ops.GetRunning(d.Name) is null
-                && IdleStopUtc(d.Name, od.IdleMinutes) is DateTime when && now >= when && !IsEditingLibrary(d.Name))
+                && IdleStopUtc(d.Name, od.IdleMinutes) is DateTime when && now >= when && (isSession || !IsEditingLibrary(d.Name)))
             {
                 Log.Info($"'{d.Name}' has been {od.IdleMinutes} min without anyone playing: shutting it down.");
-                var error = ops.TryStart(d.Name, OperationKinds.Stop);
+                var error = isSession
+                    ? ops.TryStartNative(d.Name, OperationKinds.Stop, (log, c) => sessions.StopAsync(d, false, log, c))
+                    : ops.TryStart(d.Name, OperationKinds.Stop);
                 if (error is not null) Log.Warn($"I couldn't shut '{d.Name}' down for being idle: {error}");
                 else w.OnSinceUtc = now;   // doesn't try again every 10 s if the shutdown fails
             }
@@ -164,6 +224,98 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
     }
 
     /// <summary>
+    /// Detects active Moonlight streams for a Session user by reading its isolated Sunshine log (same markers as LumenShot).
+    /// Only considers entries after the most recent Sunshine startup banner so previous runs never bleed over.
+    /// </summary>
+    private async Task PollSessionStatusAsync(InstanceDef d, DateTime now, CancellationToken ct)
+    {
+        var w = _watch.GetOrAdd(d.Name, _ => new UserWatch { OnSinceUtc = now });
+        if (ops.GetRunning(d.Name) is not null) w.OnSinceUtc = now;
+        if (d.Port is not int port || !await NetProbe.TcpOpenAsync(d.Ip ?? "127.0.0.1", port, 600))
+        {
+            w.StatusKnown = false;
+            w.Stream = null;
+            w.GameMode = false;
+            return;
+        }
+        if (ct.IsCancellationRequested) return;
+
+        var logPath = Path.Combine(settings.StorageRoot, "logs", d.Name, "sunshine.log");
+        if (!File.Exists(logPath))
+        {
+            w.StatusKnown = true;
+            w.Stream = null;
+            w.GameMode = false;
+            return;
+        }
+
+        string text;
+        try
+        {
+            using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            long start = Math.Max(0, fs.Length - 512 * 1024);
+            fs.Seek(start, SeekOrigin.Begin);
+            using var sr = new StreamReader(fs, System.Text.Encoding.UTF8);
+            text = await sr.ReadToEndAsync(ct);
+        }
+        catch
+        {
+            w.StatusKnown = false;
+            w.Stream = null;
+            return;
+        }
+
+        // Ignore lines prior to the latest Sunshine launch banner.
+        int banner = text.LastIndexOf("Info: Sunshine version:", StringComparison.Ordinal);
+        if (banner > 0)
+        {
+            int lineStart = text.LastIndexOf('\n', banner);
+            text = lineStart >= 0 ? text[(lineStart + 1)..] : text[banner..];
+        }
+
+        bool playing = false;
+        DateTime? since = null;
+        string? app = null;
+        string? resolution = null;
+        int? fps = null;
+
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.Length <= 25 || line[0] != '[') continue;
+            if (!DateTime.TryParse(line.AsSpan(1, 23), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeLocal, out var when)) continue;
+
+            if (line.Contains("CLIENT CONNECTED", StringComparison.Ordinal) || line.Contains("New streaming session started", StringComparison.Ordinal))
+            {
+                if (!playing) { playing = true; since = when.ToUniversalTime(); }
+            }
+            else if (line.Contains("CLIENT DISCONNECTED", StringComparison.Ordinal) || line.Contains("active sessions: 0]", StringComparison.Ordinal))
+            {
+                playing = false; since = null; resolution = null; fps = null;
+            }
+            int a = line.IndexOf("Executing [", StringComparison.Ordinal);
+            if (a >= 0) { int b = line.IndexOf(']', a + 11); if (b > a) app = line.Substring(a + 11, b - a - 11); }
+            if (!playing) continue;
+            a = line.IndexOf("Desktop resolution [", StringComparison.Ordinal);
+            if (a >= 0) { int b = line.IndexOf(']', a + 20); if (b > a) resolution = line.Substring(a + 20, b - a - 20); }
+            a = line.IndexOf(" exactly ", StringComparison.Ordinal);
+            if (a >= 0)
+            {
+                int b = line.IndexOf(" fps", a, StringComparison.Ordinal);
+                if (b > a && double.TryParse(line.AsSpan(a + 9, b - a - 9), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var f))
+                    fps = (int)Math.Round(f);
+            }
+        }
+
+        w.StatusKnown = true;
+        w.GameMode = false;
+        if (!playing) { w.Stream = null; return; }
+        w.Stream = new StreamStatus { SinceUtc = since, App = app, Resolution = resolution, Fps = fps };
+        w.LastPlayedUtc = now;
+    }
+
+    /// <summary>
     /// Priority of its vmmem process (where its virtual CPUs run): the one chosen for the user, one step higher while
     /// someone plays (game mode).
     /// </summary>
@@ -183,11 +335,13 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
                 _ => ProcessPriorityClass.High,
             };
         if (w.AppliedPriority == want || w.PriorityFailed) return;
+        Process[] procs;
+        try { procs = Process.GetProcessesByName("vmmemLumenBox-" + d.Name); }
+        catch { return; }
         try
         {
-            using var p = Process.GetProcessesByName("vmmemLumenBox-" + d.Name).FirstOrDefault();
-            if (p is null) return;
-            p.PriorityClass = want;
+            if (procs.Length == 0) return;
+            procs[0].PriorityClass = want;
             w.AppliedPriority = want;
         }
         catch (Exception ex)
@@ -195,6 +349,7 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
             w.PriorityFailed = true;
             Log.Warn($"I couldn't change the priority of '{d.Name}': {ex.Message}");
         }
+        finally { foreach (var p in procs) p.Dispose(); }
     }
 
     // ── Wake-on-LAN ──
@@ -264,9 +419,13 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
         // Moonlight sends several packets to several ports: one start per minute is enough.
         if (_lastWake.TryGetValue(def.Name, out var last) && now - last < TimeSpan.FromMinutes(1)) return;
         _lastWake[def.Name] = now;
-        if (HcsProbe.GetState(def.VmId).State == VmStates.Running || ops.GetRunning(def.Name) is not null) return;
+        bool isSession = IsSession(def);
+        var state = isSession ? SessionProbe.GetState(def.WindowsUser).State : HcsProbe.GetState(def.VmId).State;
+        if (state == VmStates.Running || ops.GetRunning(def.Name) is not null) return;
         Log.Info($"Wake-on-LAN for '{def.Name}' from {from.Address}: starting it.");
-        var error = ops.TryStart(def.Name, OperationKinds.Start);
+        var error = isSession
+            ? ops.TryStartNative(def.Name, OperationKinds.Start, (log, ct) => sessions.StartAsync(def, log, ct))
+            : ops.TryStart(def.Name, OperationKinds.Start);
         if (error is not null) Log.Warn($"I couldn't start '{def.Name}' on demand: {error}");
     }
 

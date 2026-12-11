@@ -81,6 +81,7 @@ sealed class AutoStartStore(string storageRoot)
 
     private void Write(FileModel m)
     {
+        Directory.CreateDirectory(storageRoot);
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(m, Json), new UTF8Encoding(false));
         File.Move(tmp, FilePath, overwrite: true);

@@ -36,7 +36,7 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="#FFB547"
                            VerticalAlignment="Top" Margin="0,1,10,0"/>
-                <TextBlock FontSize="12" Foreground="#FFB547" TextWrapping="Wrap"
+                <TextBlock x:Name="RunningText" FontSize="12" Foreground="#FFB547" TextWrapping="Wrap"
                            Text="{l:T 'It is on: it shuts down cleanly, the port is changed and it starts again (about 2-3 minutes). If someone is playing, their session will be cut off.'}"/>
             </DockPanel>
         </Border>

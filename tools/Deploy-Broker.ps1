@@ -119,17 +119,26 @@ function Send-Worker([bool]$WithRateLimit) {
     if ($kvId) { $bindings += @{ type = 'kv_namespace'; name = 'LINKS'; namespace_id = $kvId } }
     $meta = @{ main_module = 'worker.js'; compatibility_date = '2026-11-01'; bindings = $bindings } | ConvertTo-Json -Depth 6 -Compress
     $http = New-Object Net.Http.HttpClient
-    $http.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
     $form = New-Object Net.Http.MultipartFormDataContent
-    $m = New-Object Net.Http.StringContent($meta, [Text.Encoding]::UTF8, 'application/json'); $form.Add($m, 'metadata')
-    $f = New-Object Net.Http.ByteArrayContent(, [Text.Encoding]::UTF8.GetBytes($code))
-    $f.Headers.ContentType = New-Object Net.Http.Headers.MediaTypeHeaderValue('application/javascript+module')
-    $form.Add($f, 'worker.js', 'worker.js')
-    $res = $http.PutAsync("https://api.cloudflare.com/client/v4/accounts/$acc/workers/scripts/$Name", $form).Result
-    $txt = $res.Content.ReadAsStringAsync().Result
-    $http.Dispose()
-    if (-not $res.IsSuccessStatusCode) { return ($txt | ConvertFrom-Json).errors.message -join '; ' }
-    return $null
+    $res = $null
+    try {
+        $http.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
+        $m = New-Object Net.Http.StringContent($meta, [Text.Encoding]::UTF8, 'application/json'); $form.Add($m, 'metadata')
+        $f = New-Object Net.Http.ByteArrayContent(, [Text.Encoding]::UTF8.GetBytes($code))
+        $f.Headers.ContentType = New-Object Net.Http.Headers.MediaTypeHeaderValue('application/javascript+module')
+        $form.Add($f, 'worker.js', 'worker.js')
+        $res = $http.PutAsync("https://api.cloudflare.com/client/v4/accounts/$acc/workers/scripts/$Name", $form).Result
+        $txt = $res.Content.ReadAsStringAsync().Result
+        if (-not $res.IsSuccessStatusCode) {
+            try { return (($txt | ConvertFrom-Json).errors.message -join '; ') }
+            catch { return "HTTP $([int]$res.StatusCode): $txt" }
+        }
+        return $null
+    } finally {
+        if ($res) { $res.Dispose() }
+        $form.Dispose()
+        $http.Dispose()
+    }
 }
 $err = Send-Worker $true
 if ($err) { "No request limit ($err); uploading it without it."; $err = Send-Worker $false }

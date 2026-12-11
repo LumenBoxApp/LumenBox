@@ -54,6 +54,7 @@ public static class PipeClient
         if (r.List is not { } list) return;
         if (list.SetupLastResult is { } sr) sr.Message = L.Translate(sr.Message);
         if (list.LibraryLastResult is { } lr0) lr0.Message = L.Translate(lr0.Message);
+        if (list.WebPanel is { Error: not null } wp) wp.Error = L.Translate(wp.Error);
         foreach (var i in list.Instances)
         {
             if (i.Error is not null) i.Error = L.Translate(i.Error);
