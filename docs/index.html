@@ -34,7 +34,7 @@
   "description": "LumenBox turns a Windows 11 PC into several isolated gaming PCs. Each player gets their own Windows in a lightweight VM with the shared NVIDIA GPU, and plays over Moonlight.",
   "applicationCategory": "GameApplication",
   "operatingSystem": "Windows 11",
-  "softwareVersion": "1.0.0",
+  "softwareVersion": "1.1.0",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
   "downloadUrl": "https://github.com/LumenBoxApp/LumenBox/releases/latest",
   "codeRepository": "https://github.com/LumenBoxApp/LumenBox",
@@ -583,6 +583,9 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
       <p class="lead" data-i18n="new.lead">Copy users, keep them safe, share your games between them and look after everything from your phone. All of it from the “More” button on each card.</p>
     </div>
     <div class="new-grid">
+      <div class="nw wide reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><rect x="15" y="10" width="7" height="6" rx="1"/><path d="M17 19h3"/></svg></div><h4 data-i18n="new.12.t">Windows users, without a VM</h4><p data-i18n="new.12.p">New in 1.1: when you create a user, choose a virtual machine or a Windows user on the PC itself. A Windows user is lighter (no Hyper-V and no ISO), with its own Sunshine and Moonlight port, its own controllers and its own Steam, and a choice of resolution, scale and graphics card. Windows itself allows one session at a time on Pro and Home: LumenBox checks whether your PC allows more.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div><h4 data-i18n="new.13.t">Users on other drives</h4><p data-i18n="new.13.p">Choose the drive for each user's disk when you create it, or move it later with “Move to another drive”.</p></div>
+      <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></div><h4 data-i18n="new.14.t">New version notice</h4><p data-i18n="new.14.p">The app tells you when there is a new LumenBox and opens the download page. Nothing is installed on its own.</p></div>
       <div class="nw wide reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg></div><h4 data-i18n="new.8.t">Web panel</h4><p data-i18n="new.8.p">See your users from the phone's browser and start, shut down or restart them, with a password. At home with the PC's address, and from outside with a temporary Cloudflare link, without opening ports.</p></div>
       <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></div><h4 data-i18n="new.1.t">Templates and copies</h4><p data-i18n="new.1.p">Save a ready user as a template and create new ones from it in minutes, or copy a user with everything inside. Each one gets its own name, network and pairing.</p></div>
       <div class="nw reveal"><div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5M9 19V5M14 19 18 5l3 1-4 14z"/></svg></div><h4 data-i18n="new.2.t">Shared game library</h4><p data-i18n="new.2.p">A disk only for games. Install a game once and every user you choose sees it as G:, without taking the space again.</p></div>
@@ -718,7 +721,7 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
     </div>
     <div class="req-grid">
       <div class="req reveal">
-        <div><span data-i18n="req.os">System</span><b data-i18n="req.os.v">Windows 11 Pro, Enterprise or Education (x64)</b></div>
+        <div><span data-i18n="req.os">System</span><b data-i18n="req.os.v">Windows 11 x64 (Pro, Enterprise or Education for VM users)</b></div>
         <div><span data-i18n="req.gpu">Graphics</span><b data-i18n="req.gpu.v">NVIDIA with GPU-PV (GTX 10 series or later)</b></div>
         <div><span data-i18n="req.cpu">Processor</span><b data-i18n="req.cpu.v">Virtualization enabled in the BIOS</b></div>
         <div><span>RAM</span><b data-i18n="req.ram.v">16 GB minimum · 32 GB recommended</b></div>
@@ -727,10 +730,10 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
         <div><span data-i18n="req.cli">Clients</span><b data-i18n="req.cli.v">Moonlight (free) on any device</b></div>
       </div>
       <div class="reveal">
-        <details open><summary data-i18n="q1.q">How is it different from opening several Windows sessions?</summary><p data-i18n="q1.a">Sessions share one Windows: programs can see each other, many games and anti-cheats refuse to open twice and one problem affects everyone. In LumenBox each user is an independent Windows inside a lightweight virtual machine.</p></details>
+        <details open><summary data-i18n="q1.q">How is it different from opening several Windows sessions?</summary><p data-i18n="q1.a">Sessions share one Windows: programs can see each other, many games and anti-cheats refuse to open twice and one problem affects everyone. A LumenBox VM user is an independent Windows inside a lightweight virtual machine. Since 1.1 you can also create Windows users on the PC itself when you prefer the lighter option: you choose per user.</p></details>
         <details><summary data-i18n="q2.q">Do I lose performance with the virtual machine?</summary><p data-i18n="q2.a">The GPU is shared with GPU-PV, so each user gets full acceleration. It is split between the users playing at the same time: the more there are, the less each one gets.</p></details>
         <details><summary data-i18n="q3.q">Do I need a Windows license per user?</summary><p data-i18n="q3.a">Each user is a Windows installation. LumenBox does not activate Windows for you: check your license terms for the use you have in mind.</p></details>
-        <details><summary data-i18n="q4.q">Does it work on Windows 11 Home?</summary><p data-i18n="q4.a">No. LumenBox needs Hyper-V, which Windows Home does not include. The installer checks it and turns on whatever is needed on Pro, Enterprise and Education.</p></details>
+        <details><summary data-i18n="q4.q">Does it work on Windows 11 Home?</summary><p data-i18n="q4.a">Partly. VM users need Hyper-V, which Windows Home does not include: for them you need Pro, Enterprise or Education, and the installer turns on whatever is needed. On Home LumenBox installs too, but only for Windows users.</p></details>
         <details><summary data-i18n="q5.q">Can my friends play from their home?</summary><p data-i18n="q5.a">Yes. With “Play with friends”, LumenBox installs Cloudflare WARP inside that user (never on your PC) and gives you a .zip for your friend. When they extract it and open “LumenBox Friend”, it installs WARP and Moonlight and pairs by itself, without opening ports on your router or typing any PIN. No account is needed. See <a href="#friends" style="color:var(--cyan)">how it works</a>.</p></details>
         <details><summary data-i18n="q6.q">What does my friend need?</summary><p data-i18n="q6.a">A PC with Windows 10 or 11 and internet. The invitation installs whatever is missing (Cloudflare WARP and Moonlight) and asks for administrator permission to do it. Since “LumenBox Friend” is not signed yet, Windows may warn the first time: “More info” → “Run anyway”.</p></details>
         <details><summary data-i18n="q7.q">Who sees my traffic when a friend plays?</summary><p data-i18n="q7.a">The game goes encrypted over Cloudflare's network between your user and your friend's PC. LumenBox uses a small broker (an open-source Cloudflare Worker, in the <code>broker</code> folder of the repository) only to add and remove addresses from your group. It doesn't see the game and stores nothing but each group's WARP addresses. If you'd rather not depend on it, you can use your own free Cloudflare Zero Trust organization.</p></details>
@@ -755,7 +758,7 @@ footer p a{color:var(--muted);text-decoration:underline;text-underline-offset:3p
       <div class="hero-ctas" style="justify-content:center">
         <a class="btn btn-primary btn-lg" href="https://github.com/LumenBoxApp/LumenBox/releases/latest" data-repo>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>
-          <span data-i18n="dl.cta">Download LumenBox 1.0</span>
+          <span data-i18n="dl.cta">Download LumenBox 1.1</span>
         </a>
         <a class="btn btn-lg" href="https://github.com/LumenBoxApp/LumenBox" data-repo data-i18n="dl.code">View the code</a>
         <a class="btn btn-lg btn-coffee" href="https://buymeacoffee.com/mau8283" target="_blank" rel="noopener" data-i18n="foot.coffee">☕ Buy me a coffee</a>

@@ -1,10 +1,9 @@
 # LumenBox changelog
 
-## 1.0.1 (2026-12-11)
+## 1.1.0 (2026-12-13)
 
 - **Windows user sessions (no VM required):** when creating a new user you can now choose between a **Windows user** (concurrent Windows session on the host PC with isolated Sunshine, Moonlight port, and no Hyper-V or Windows 11 ISO required) or a **Virtual machine (VM)**.
 - **Per-session isolation & controls:** automatic host audio isolation, per-session controller isolation (`DEVPKEY_Device_SessionId`, physical controllers pinned to the PC and ViGEmBus controllers isolated per stream, plus a **Controllers** manager), transparent per-user Steam isolation (`IFEO` + NTFS junctions with 0 GB duplicated games), dynamic native RDP resolution and Per-Monitor V2 DPI scaling matching Moonlight live (`MS-RDPEDISP`, defaulting to 100% 1080p / 125% 2K / 150% 4K with configurable **Display settings**), per-user DXGI **Render Adapter (GPU)** selection, 240+ Hz WDDM display and low-latency NVENC defaults, **Test credentials** for existing accounts, host readiness preflight, session watchdog recovery, Sunshine log viewer, paired Moonlight devices manager, and Windows 11 Home installer support.
-
 - The app tells you when a new version of LumenBox is out: a link under the title and a notice in the tray, checked on GitHub when the app starts and once a day. It only opens the download page; nothing is downloaded or installed on its own. Turn it off in the tray menu (“Check for new versions”).
 - Users can live on other drives. When you create a user (also from a template, a copy or a backup), pick the drive for its disk; “More › Move to another drive” moves an existing one (if it is on, it shuts down, moves and starts again). Its disk, snapshots and its part of the game library go to `<drive>:\LumenBox\instances`; the Windows base image, templates and the game library stay in the data folder. The DISK summary shows the free space of every drive with users.
 - Fixed: on some PCs “Update” copied a GPU driver package that wasn't the one the PC loads (Windows can report a leftover package), so the GPU kept failing in the user with Code 43 and the “different GPU driver” notice didn't go away. It now also copies the package of the driver the GPU actually uses.
