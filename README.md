@@ -9,13 +9,14 @@
 <p align="center">
   <a href="https://github.com/LumenBoxApp/LumenBox/releases/latest"><img src="https://img.shields.io/github/v/release/LumenBoxApp/LumenBox?style=flat-square&color=8B5CF6&label=release" alt="Latest release"></a>
   <a href="https://github.com/LumenBoxApp/LumenBox/releases"><img src="https://img.shields.io/github/downloads/LumenBoxApp/LumenBox/total?style=flat-square&color=1EE8FF" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/Windows%2011-Pro%20%C2%B7%20Enterprise%20%C2%B7%20Education-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11">
+  <img src="https://img.shields.io/badge/Windows%2011-x64-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11">
   <img src="https://img.shields.io/badge/GPU-NVIDIA-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="NVIDIA">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-555?style=flat-square" alt="GPL-3.0 license"></a>
 </p>
 
 <p align="center">
   <a href="https://lumenboxapp.github.io/"><b>Website</b></a> ·
+  <a href="#-new-in-11"><b>New in 1.1</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-play-with-friends"><b>Play with friends</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
@@ -24,7 +25,7 @@
 
 <p align="center">
   <b>Turn one Windows 11 PC into several gaming PCs.</b><br>
-  Every player gets their own isolated Windows, sharing your NVIDIA card, and plays over <b>Moonlight</b> from the TV, a laptop, a phone or a Steam Deck.
+  Every player gets their own Windows, as an isolated VM or as a lighter Windows user on the PC itself, sharing your NVIDIA card, and plays over <b>Moonlight</b> from the TV, a laptop, a phone or a Steam Deck.
 </p>
 
 <p align="center">
@@ -69,15 +70,51 @@
   <img src="assets/readme/app-section.png" width="560" alt="A user card in LumenBox">
 </p>
 
+## 🆕 New in 1.1
+
+### Two kinds of users
+
+When you click **New user** you now choose what that user is:
+
+| | 🖥️ Virtual machine | 👤 Windows user |
+|---|---|---|
+| What it is | Its own complete Windows in a lightweight VM | A Windows session on the PC itself |
+| Isolation | Full: separate system, drivers and files | Separate desktop, sound, controllers and Steam; same Windows underneath |
+| Resources | More RAM and disk per user | Lighter: no VM, games installed once |
+| Needs | Hyper-V (Pro, Enterprise or Education) and the Windows 11 ISO | No Hyper-V and no ISO; also on Windows 11 Home |
+| Anti-cheat that blocks VMs | Won't run | Not affected |
+| Snapshots, templates, backups | Yes | No |
+
+You can mix both on the same PC and pick per user. A Windows user uses a local account that LumenBox creates, or one you already have (**Test credentials** checks it first).
+
+> **Note:** Windows Pro and Home only allow one interactive session at a time. Before creating a Windows user, LumenBox checks whether your PC allows more and tells you if it doesn't.
+
+### What a Windows user gets
+
+- **Its own stream:** its own Sunshine and Moonlight port, paired like any other user.
+- **A sharp picture:** the resolution follows Moonlight live, with native Windows scaling (100% at 1080p, 125% at 1440p, 150% at 4K by default) and up to 240 Hz with low-latency NVENC. Change the resolution, scale and **graphics card** it renders on in **More › Display settings**.
+- **Its own sound:** what plays in that session goes to its stream, not to the PC's speakers.
+- **Its own controllers:** the controllers of each Moonlight stay in that session, and the ones plugged into the PC stay on the PC. **Controllers** shows which is which.
+- **Its own Steam:** each user signs in to their own Steam account while the games stay installed once on the PC.
+- **Looked after:** a readiness check before creating it, automatic recovery if the session gets stuck, the Sunshine log one click away, and a list of the Moonlight devices paired with it.
+
+### Also new
+
+- **Users on other drives:** pick the drive for a user's disk when you create it (also from a template, a copy or a backup), or move it later with **More › Move to another drive**. The DISK summary shows the free space of every drive with users.
+- **New version notice:** the app checks GitHub when it starts and once a day, and shows a link under the title and a tray notice when there's a new version. It only opens the download page. Turn it off in the tray menu.
+- **GPU driver fix:** on some PCs **Update** copied a leftover NVIDIA driver package instead of the one the PC loads, and the GPU failed inside the user with Code 43. It now copies the right one. If it happened to you, install 1.1, shut the user down and click **Update**.
+
+See the [changelog](CHANGELOG.md) for the full list.
+
 ## 🚀 How it works
 
 <p align="center">
   <img src="assets/readme/how.png" width="880" alt="Prepare the PC, create a user, connect with Moonlight">
 </p>
 
-1. **Download** the installer from [Releases](https://github.com/LumenBoxApp/LumenBox/releases/latest). It turns on Hyper-V if needed.
-2. Click **Set up this PC** and pick the official Windows 11 ISO. Only once.
-3. Click **New user**, then add its address in Moonlight and type the PIN in **Pair**.
+1. **Download** the installer from [Releases](https://github.com/LumenBoxApp/LumenBox/releases/latest). It turns on Hyper-V if needed (not on Windows Home, which only gets Windows users).
+2. For VM users, click **Set up this PC** and pick the official Windows 11 ISO. Only once. Windows users don't need this step.
+3. Click **New user**, choose **Virtual machine** or **Windows user**, then add its address in Moonlight and type the PIN in **Pair**.
 
 ## 🌍 Play with friends
 
@@ -104,20 +141,20 @@ The friend program installs WARP and a Moonlight build with **video super resolu
 
 | | |
 |---|---|
-| 🪟 System | Windows 11 Pro, Enterprise or Education, x64 (Home has no Hyper-V) |
-| 🎮 Graphics | NVIDIA with GPU-PV support |
-| ⚙️ CPU | Virtualization enabled in the BIOS |
+| 🪟 System | Windows 11 x64. VM users need Pro, Enterprise or Education (Home has no Hyper-V) |
+| 🎮 Graphics | NVIDIA (VM users need GPU-PV support) |
+| ⚙️ CPU | Virtualization enabled in the BIOS (VM users) |
 | 🧠 RAM | 16 GB minimum, 32 GB recommended |
-| 💿 Users' Windows | Official Windows 11 ISO |
+| 💿 Users' Windows | Official Windows 11 ISO (VM users) |
 
 🌐 **7 languages:** English, Español, Português, Français, Deutsch, Русский, 简体中文.
 
-## 🧪 First release: help test it
+## 🧪 Help test it
 
-LumenBox 1.0 is new, so every report helps. Things worth knowing first:
+LumenBox is new, so every report helps. Things worth knowing first:
 
 - **Windows SmartScreen warns** the first time you run the installer and the friend program, because they aren't code-signed yet (signing is [on its way](#-code-signing-policy)). Click **More info → Run anyway**.
-- **The first user takes about 5 minutes** to be ready, and restarts twice by itself during the next few minutes. After that a user starts in under a minute.
+- **The first VM user takes about 5 minutes** to be ready, and restarts twice by itself during the next few minutes. After that a user starts in under a minute.
 - **Found a bug?** [Open an issue](https://github.com/LumenBoxApp/LumenBox/issues/new/choose) with your Windows build, GPU and driver, and the log of the action that failed (in the data folder, `logs\<user>\`).
 - **Questions, setups and results** go to [Discussions](https://github.com/LumenBoxApp/LumenBox/discussions).
 
