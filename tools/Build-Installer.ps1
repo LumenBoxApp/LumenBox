@@ -74,6 +74,32 @@ if ($FriendExe) {
     & (Join-Path $PSScriptRoot 'Build-Friend.ps1') -OutFile (Join-Path $app 'LumenBoxInvite.exe')
 }
 
+Write-Step 'Compiling LumenTermWrap.dll...'
+& (Join-Path $PSScriptRoot 'Build-TermWrap.ps1') -OutFile (Join-Path $app 'LumenTermWrap.dll')
+if (-not (Test-Path (Join-Path $app 'LumenTermWrap.dll'))) { throw 'Expected build output ''LumenTermWrap.dll'' is missing in stage.' }
+
+# Optional native RDS protocol listener (falls back to RDP loopback if not present)
+$msbuild = $null
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (Test-Path $vswhere) {
+    $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
+}
+if (-not $msbuild) {
+    $cmd = Get-Command msbuild.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $msbuild = $cmd.Source }
+}
+if ($msbuild -and (Test-Path -LiteralPath $msbuild)) {
+    Write-Step 'Compiling LumenRds.dll (Release|x64)...'
+    $rdsProj = Join-Path $repo 'src\LumenRds\LumenRds.vcxproj'
+    & $msbuild $rdsProj /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+    if ($LASTEXITCODE) { throw "Compiling LumenRds.dll failed (exit $LASTEXITCODE)." }
+    $rdsDll = Join-Path $repo 'src\LumenRds\bin\x64\Release\LumenRds.dll'
+    if (-not (Test-Path -LiteralPath $rdsDll)) { throw "Expected build output 'LumenRds.dll' is missing at $rdsDll." }
+    Copy-Item -LiteralPath $rdsDll (Join-Path $app 'LumenRds.dll')
+} else {
+    Write-Warning 'MSBuild.exe not found; skipping LumenRds.dll (sessions will use RDP loopback fallback).'
+}
+
 # WARP broker (deployed by tools\Deploy-Broker.ps1): with it, nobody needs a Cloudflare account.
 $brokerUrl = Join-Path $repo 'broker\url.txt'
 if (Test-Path $brokerUrl) { Copy-Item $brokerUrl (Join-Path $app 'broker.txt'); Write-Step "WARP broker: $((Get-Content $brokerUrl -Raw).Trim())" }
@@ -85,7 +111,7 @@ Copy-Item (Join-Path $repo 'LumenBox') (Join-Path $app 'LumenBox') -Recurse
 Remove-Item (Join-Path $app 'LumenBox\config.json') -ErrorAction SilentlyContinue   # written by the installer
 $pl = Join-Path $app 'payload'
 New-Item -ItemType Directory -Force $pl | Out-Null
-foreach ($i in 'Sunshine-Windows-AMD64-installer.msi', 'VirtualDisplayDriver', 'VirtualAudioDriver', 'ViGEmBus') {
+foreach ($i in 'Sunshine-Windows-AMD64-installer.msi', 'VirtualDisplayDriver', 'VirtualAudioDriver', 'VirtualMicDriver', 'ViGEmBus') {
     $src = Join-Path $PayloadSource $i
     if (Test-Path $src) { Copy-Item $src $pl -Recurse } else { Write-Warning "There is no $i in the payload: it won't go in the installer." }
 }

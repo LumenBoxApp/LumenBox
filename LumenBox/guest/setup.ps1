@@ -1,4 +1,4 @@
-﻿<#
+<#
     LumenBox - preparation of the isolated user. Runs INSIDE the VM.
 
     -Stage Machine : launched by SetupComplete.cmd as SYSTEM when Windows setup finishes.
@@ -89,7 +89,255 @@ function Remove-LbUserOneDrive {
     "OneDrive uninstalled ($((Test-Path $exe) -eq $false))."
 }
 
+function Set-LbDefaultAudioEndpoints {
+    # Ensure VB-CABLE (non-16Ch speaker) is the default playback device and Steam Streaming Microphone is the default recording device.
+    # Otherwise installing SteamStreamingMicrophone makes Windows switch the default speaker to Steam Streaming Microphone, looping VM audio into the mic.
+    $cs = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class LbAudioPolicy {
+    [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")]
+    class PolicyConfigClient {}
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    class MMDeviceEnumerator {}
+
+    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator {
+        int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+        int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
+    }
+
+    [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice {
+        int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+        int OpenPropertyStore(int stgmAccess, out IntPtr ppProperties);
+        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+        int GetState(out int pdwState);
+    }
+
+    [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioEndpointVolume {
+        int RegisterControlChangeNotify(IntPtr pNotify);
+        int UnregisterControlChangeNotify(IntPtr pNotify);
+        int GetChannelCount(out uint pnChannelCount);
+        int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+        int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+        int GetMasterVolumeLevel(out float pfLevelDB);
+        int GetMasterVolumeLevelScalar(out float pfLevel);
+        int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+        int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+        int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+        int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    }
+
+    [Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPolicyConfig {
+        int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string a, out IntPtr b);
+        int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string a, int bDefault, out IntPtr c);
+        int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string a);
+        int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string a, IntPtr endpointFormat, IntPtr mixFormat);
+        int GetProcessingPeriod(string a, int b, out long c, out long d);
+        int SetProcessingPeriod(string a, ref long b);
+        int GetShareMode(string a, out IntPtr b);
+        int SetShareMode(string a, IntPtr b);
+        int GetPropertyValue(string a, IntPtr b, out IntPtr c);
+        int SetPropertyValue(string a, IntPtr b, IntPtr c);
+        int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int eRole);
+        int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int bVisible);
+    }
+
+    public static bool SetDefaultIfNeeded(string deviceId, int dataFlow) {
+        var enumObj = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        bool needSet = false;
+        try {
+            for (int role = 0; role <= 2; role++) {
+                IMMDevice defDev = null;
+                try {
+                    if (enumObj.GetDefaultAudioEndpoint(dataFlow, role, out defDev) == 0 && defDev != null) {
+                        string curId;
+                        if (defDev.GetId(out curId) == 0 && string.Equals(curId, deviceId, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                    }
+                    needSet = true;
+                    break;
+                } finally {
+                    if (defDev != null) Marshal.ReleaseComObject(defDev);
+                }
+            }
+        } finally {
+            Marshal.ReleaseComObject(enumObj);
+        }
+        if (!needSet) return false;
+        var pc = (IPolicyConfig)new PolicyConfigClient();
+        try {
+            pc.SetDefaultEndpoint(deviceId, 0); // eConsole
+            pc.SetDefaultEndpoint(deviceId, 1); // eMultimedia
+            pc.SetDefaultEndpoint(deviceId, 2); // eCommunications
+        } finally {
+            Marshal.ReleaseComObject(pc);
+        }
+        return true;
+    }
+
+    public static void EnsureAudioLevel(string deviceId, bool unmute, float minScalar) {
+        var enumObj = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        IMMDevice dev = null;
+        try {
+            if (enumObj.GetDevice(deviceId, out dev) != 0 || dev == null) return;
+            object volObj;
+            Guid iidVol = typeof(IAudioEndpointVolume).GUID;
+            if (dev.Activate(ref iidVol, 23, IntPtr.Zero, out volObj) != 0 || volObj == null) return;
+            try {
+                var vol = (IAudioEndpointVolume)volObj;
+                Guid ctx = Guid.Empty;
+                if (unmute) {
+                    bool muted;
+                    if (vol.GetMute(out muted) == 0 && muted)
+                        vol.SetMute(false, ref ctx);
+                }
+                if (minScalar > 0.0f) {
+                    float level;
+                    if (vol.GetMasterVolumeLevelScalar(out level) == 0 && level < minScalar - 0.01f)
+                        vol.SetMasterVolumeLevelScalar(minScalar, ref ctx);
+                }
+            } finally {
+                Marshal.ReleaseComObject(volObj);
+            }
+        } finally {
+            if (dev != null) Marshal.ReleaseComObject(dev);
+            Marshal.ReleaseComObject(enumObj);
+        }
+    }
+
+    // The Steam Streaming Microphone driver copies the frames Sunshine renders (stereo, 48 kHz) straight to its capture
+    // side. If the capture side uses another rate (it defaults to 44.1 kHz) or is mono (also a default), the voice plays
+    // slower and sounds deep: mono halves the speed. Sets the capture side to stereo 48 kHz.
+    // Returns the old format as channels * 1000000 + rate when it changed it, 0 when nothing changed, -1 on failure.
+    public static int EnsureStereo48k(string deviceId) {
+        var pc = (IPolicyConfig)new PolicyConfigClient();
+        IntPtr cur = IntPtr.Zero, fmt = IntPtr.Zero;
+        try {
+            if (pc.GetDeviceFormat(deviceId, 0, out cur) != 0 || cur == IntPtr.Zero) return -1;
+            int channels = Marshal.ReadInt16(cur, 2);
+            int rate = Marshal.ReadInt32(cur, 4);
+            if (rate == 48000 && channels == 2) return 0;
+            int cbSize = Marshal.ReadInt16(cur, 16);
+            int size = 18 + cbSize;
+            var bytes = new byte[size];
+            Marshal.Copy(cur, bytes, 0, size);
+            fmt = Marshal.AllocCoTaskMem(size);
+            Marshal.Copy(bytes, 0, fmt, size);
+            int blockAlign = 2 * Marshal.ReadInt16(cur, 14) / 8;
+            Marshal.WriteInt16(fmt, 2, 2);
+            Marshal.WriteInt32(fmt, 4, 48000);
+            Marshal.WriteInt32(fmt, 8, 48000 * blockAlign);
+            Marshal.WriteInt16(fmt, 12, (short)blockAlign);
+            if (cbSize >= 22) Marshal.WriteInt32(fmt, 20, 0x3); // SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT
+            return pc.SetDeviceFormat(deviceId, fmt, fmt) == 0 ? channels * 1000000 + rate : -1;
+        } finally {
+            if (fmt != IntPtr.Zero) Marshal.FreeCoTaskMem(fmt);
+            if (cur != IntPtr.Zero) Marshal.FreeCoTaskMem(cur);
+            Marshal.ReleaseComObject(pc);
+        }
+    }
+
+    // Capture endpoints can have a boost range (Steam Streaming Microphone goes up to +30 dB, and 100% means +30 dB),
+    // which clips any normal voice. Keep the mic at unity gain: unmute it and reset it to 0 dB when it is boosted or almost silent.
+    public static bool EnsureUnityGain(string deviceId) {
+        var enumObj = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        IMMDevice dev = null;
+        try {
+            if (enumObj.GetDevice(deviceId, out dev) != 0 || dev == null) return false;
+            object volObj;
+            Guid iidVol = typeof(IAudioEndpointVolume).GUID;
+            if (dev.Activate(ref iidVol, 23, IntPtr.Zero, out volObj) != 0 || volObj == null) return false;
+            try {
+                var vol = (IAudioEndpointVolume)volObj;
+                Guid ctx = Guid.Empty;
+                bool muted;
+                if (vol.GetMute(out muted) == 0 && muted)
+                    vol.SetMute(false, ref ctx);
+                float db;
+                if (vol.GetMasterVolumeLevel(out db) == 0 && (db > 0.5f || db < -40.0f)) {
+                    vol.SetMasterVolumeLevel(0.0f, ref ctx);
+                    return true;
+                }
+                return false;
+            } finally {
+                Marshal.ReleaseComObject(volObj);
+            }
+        } finally {
+            if (dev != null) Marshal.ReleaseComObject(dev);
+            Marshal.ReleaseComObject(enumObj);
+        }
+    }
+}
+'@
+    $writeMsg = {
+        param([string]$Msg)
+        if (Get-Command Log -ErrorAction SilentlyContinue) { Log $Msg }
+    }
+    try {
+        if (-not ('LbAudioPolicy' -as [type])) { Add-Type -TypeDefinition $cs -ErrorAction Stop }
+        $renderId = $null
+        $steamRenderIds = @()
+        $renderKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
+        foreach ($sub in Get-ChildItem $renderKey -ErrorAction SilentlyContinue) {
+            if ((Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue).DeviceState -ne 1) { continue }
+            $p = Get-ItemProperty (Join-Path $sub.PSPath 'Properties') -ErrorAction SilentlyContinue
+            $desc = [string]$p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'
+            $adapter = [string]$p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
+            $epId = "{0.0.0.00000000}.$($sub.PSChildName)"
+            if (-not $renderId -and $adapter -match 'VB-Audio Virtual Cable' -and $desc -notmatch '16 Ch') {
+                $renderId = $epId
+            } elseif ($adapter -match 'Steam Streaming Microphone') {
+                $steamRenderIds += $epId
+            }
+        }
+        if ($renderId) {
+            if ([LbAudioPolicy]::SetDefaultIfNeeded($renderId, 0)) {
+                & $writeMsg "Default speaker set to VB-Audio Virtual Cable ($renderId)."
+            }
+            [LbAudioPolicy]::EnsureAudioLevel($renderId, $true, 0.0)
+        }
+        foreach ($srId in $steamRenderIds) {
+            [LbAudioPolicy]::EnsureAudioLevel($srId, $true, 1.0)
+        }
+
+        $captureId = $null
+        $captureKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture'
+        foreach ($sub in Get-ChildItem $captureKey -ErrorAction SilentlyContinue) {
+            if ((Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue).DeviceState -ne 1) { continue }
+            $p = Get-ItemProperty (Join-Path $sub.PSPath 'Properties') -ErrorAction SilentlyContinue
+            $adapter = [string]$p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
+            if ($adapter -match 'Steam Streaming Microphone') {
+                $captureId = "{0.0.1.00000000}.$($sub.PSChildName)"
+                break
+            }
+        }
+        if ($captureId) {
+            if ([LbAudioPolicy]::SetDefaultIfNeeded($captureId, 1)) {
+                & $writeMsg "Default microphone set to Steam Streaming Microphone ($captureId)."
+            }
+            if ([LbAudioPolicy]::EnsureUnityGain($captureId)) {
+                & $writeMsg "Steam Streaming Microphone level reset to 0 dB (it was boosted or almost silent)."
+            }
+            $oldFormat = [LbAudioPolicy]::EnsureStereo48k($captureId)
+            if ($oldFormat -gt 0) { & $writeMsg ("Steam Streaming Microphone format changed from {0} ch {1} Hz to 2 ch 48000 Hz." -f [math]::Floor($oldFormat / 1000000), ($oldFormat % 1000000)) }
+            elseif ($oldFormat -lt 0) { & $writeMsg "Couldn't set the Steam Streaming Microphone format to 2 ch 48000 Hz." }
+        }
+    } catch {
+        & $writeMsg "Set-LbDefaultAudioEndpoints warning: $($_.Exception.Message)"
+    }
+}
+
 if ($Stage -eq 'Display') {
+    Set-LbDefaultAudioEndpoints
     # Once per user (and again if the version changes): gaming settings and OneDrive removed.
     $ulog = Join-Path $env:LOCALAPPDATA 'LumenBox-Optimize.log'
     $have = (Get-ItemProperty 'HKCU:\Software\LumenBox' -Name OptimizeVersion -ErrorAction SilentlyContinue).OptimizeVersion
@@ -395,7 +643,7 @@ function Watch-LbAutoLogon {
         if (Test-LbUserSession) {
             $since = $null
             if (-not $sessionSince) { $sessionSince = Get-Date }
-            if (-not $reported) { Log 'Signed in.'; $reported = $true }
+            if (-not $reported) { Set-LbDefaultAudioEndpoints; Log 'Signed in.'; $reported = $true }
             if ((Test-Path $RestartFile) -and ((Get-Date) - $sessionSince).TotalMinutes -ge 10) {
                 Remove-Item $RestartFile -Force -ErrorAction SilentlyContinue
             }
@@ -535,11 +783,11 @@ function Install-LbVirtualDisplay {
     Get-LbVirtualDisplay | ForEach-Object { Log "Virtual display: $($_.FriendlyName), status $($_.Status)" }
 }
 
-function Get-LbAudioDriverInfo {
-    # The virtual audio driver in C:\LumenBox\VirtualAudio: its .inf, its hardware ID and its class (read from the .inf).
+function Get-LbAudioDriverInfo([string]$SubDir = 'VirtualAudio') {
+    # The virtual audio/mic driver in C:\LumenBox\<SubDir>: its .inf, its hardware ID and its class (read from the .inf).
     # If there are several .inf files (the VB-CABLE package has one per Windows version), the one with the catalog signed
     # by Microsoft wins: a kernel driver without that signature doesn't load (code 52).
-    $infs = @(Get-ChildItem (Join-Path $Root 'VirtualAudio') -Filter *.inf -Recurse -ErrorAction SilentlyContinue)
+    $infs = @(Get-ChildItem (Join-Path $Root $SubDir) -Filter *.inf -Recurse -ErrorAction SilentlyContinue)
     if (-not $infs) { return $null }
     $inf = $infs | Where-Object {
         $catName = Get-Content $_.FullName | ForEach-Object { if ($_ -match '^\s*CatalogFile[^=]*=\s*([^\s;]+)') { $Matches[1] } } | Select-Object -First 1
@@ -548,13 +796,15 @@ function Get-LbAudioDriverInfo {
     } | Select-Object -First 1
     if (-not $inf) { $inf = $infs[0] }
     $text = Get-Content $inf.FullName
-    # [Strings]: the hardware ID usually comes as %HardwareId% (VB-CABLE: "VBAudioVACWDM", with no enumerator in front).
+    # [Strings]: the hardware ID usually comes as %HardwareId% (VB-CABLE: "VBAudioVACWDM", Steam Mic: "ROOT\SteamStreamingMicrophone").
     # The hardware ID comes from the model sections ("%Name% = Install, HwId"), not from [Manufacturer].
-    $strings = @{}; $section = ''; $ids = @()
+    $strings = @{}; $section = ''; $ids = @(); $hasDeviceInstall = $false
     foreach ($l in $text) {
         if ($l -match '^\s*\[([^\]]+)\]') { $section = $Matches[1].Trim(); continue }
         if ($section -eq 'Strings') {
             if ($l -match '^\s*([^;=\s]+)\s*=\s*"?([^";]*)"?') { $strings[$Matches[1]] = $Matches[2].Trim() }
+        } elseif ($section -eq 'DeviceInstall32') {
+            if ($l -match '^\s*AddDevice\s*=') { $hasDeviceInstall = $true }
         } elseif ($section -ne 'Manufacturer' -and $l -match '^\s*%[^%]+%\s*=\s*[^,;]+,\s*([^\s,;]+)') {
             $ids += $Matches[1]
         }
@@ -562,7 +812,7 @@ function Get-LbAudioDriverInfo {
     $hwid = $ids | ForEach-Object { if ($_ -match '^%(.+)%$') { $strings[$Matches[1]] } else { $_ } } | Where-Object { $_ } | Select-Object -First 1
     $class = $text | ForEach-Object { if ($_ -match '^\s*ClassGUID\s*=\s*(\{[0-9A-Fa-f-]+\})') { $Matches[1] } } | Select-Object -First 1
     if (-not $class) { $class = '{4d36e96c-e325-11ce-bfc1-08002be10318}' }   # MEDIA
-    [pscustomobject]@{ Inf = $inf.FullName; HardwareId = $hwid; ClassGuid = [Guid]$class }
+    [pscustomobject]@{ Inf = $inf.FullName; HardwareId = $hwid; ClassGuid = [Guid]$class; HasDeviceInstall = $hasDeviceInstall }
 }
 
 function Get-LbVirtualAudio([string]$HardwareId) {
@@ -570,14 +820,39 @@ function Get-LbVirtualAudio([string]$HardwareId) {
     Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains $HardwareId }
 }
 
-function Install-LbVirtualAudio {
-    # Virtual speaker: the VM has no sound card and, without an audio output, Sunshine has nothing to capture
-    # (Moonlight has no sound). As with "devcon install", the device node is created by hand.
-    # Note: NVIDIA's virtual speaker (nvvad) installs, but doesn't create any sound output in these VMs.
-    $d = Get-LbAudioDriverInfo
+function Remove-LbDuplicateVirtualAudio($DriverInfo, [string]$Label) {
+    $devs = @(Get-LbVirtualAudio $DriverInfo.HardwareId | Where-Object { $_.Present })
+    if ($devs.Count -gt 1) {
+        $dups = @($devs | Where-Object { $_.InstanceId -like 'ROOT\MEDIA\*' })
+        foreach ($dup in $dups) {
+            if (@(Get-LbVirtualAudio $DriverInfo.HardwareId | Where-Object { $_.Present }).Count -gt 1) {
+                & pnputil.exe /remove-device $dup.InstanceId 2>&1 | Out-Null
+                Log "Removed duplicate $Label node: $($dup.InstanceId)"
+            }
+        }
+    }
+    foreach ($ghost in @(Get-LbVirtualAudio $DriverInfo.HardwareId | Where-Object { -not $_.Present })) {
+        & pnputil.exe /remove-device $ghost.InstanceId 2>&1 | Out-Null
+        Log "Removed disconnected $Label node: $($ghost.InstanceId)"
+    }
+    if ($DriverInfo.HardwareId -match 'SteamStreamingMicrophone') {
+        $ghostEps = @(Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.Present -and $_.FriendlyName -match 'Steam Streaming Microphone' })
+        foreach ($ep in $ghostEps) {
+            & pnputil.exe /remove-device $ep.InstanceId 2>&1 | Out-Null
+            Log "Removed stale audio endpoint: $($ep.FriendlyName) ($($ep.InstanceId))"
+        }
+    }
+}
+
+function Install-LbVirtualAudioDevice([string]$SubDir, [string]$Label) {
+    $d = Get-LbAudioDriverInfo $SubDir
     if (-not $d) { return }
     if (-not $d.HardwareId) { Log "Can't find the hardware ID in $($d.Inf)."; return }
-    if (Get-LbVirtualAudio $d.HardwareId | Where-Object { $_.Status -eq 'OK' }) { return }
+    if (Get-LbVirtualAudio $d.HardwareId | Where-Object { $_.Status -eq 'OK' }) {
+        Remove-LbDuplicateVirtualAudio $d $Label
+        return
+    }
     foreach ($cat in Get-ChildItem (Split-Path $d.Inf) -Filter *.cat -ErrorAction SilentlyContinue) {
         $sig = Get-AuthenticodeSignature $cat.FullName
         if ($sig.SignerCertificate -and $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
@@ -585,15 +860,28 @@ function Install-LbVirtualAudio {
             $store.Open('ReadWrite'); $store.Add($sig.SignerCertificate); $store.Close()
         }
     }
-    if (-not (Get-LbVirtualAudio $d.HardwareId)) {
-        Log "Creating the virtual speaker ($($d.HardwareId))..."
+    # SteamStreamingMicrophone.inf defines [DeviceInstall32] AddDevice, so pnputil /install creates ROOT\STEAMSTREAMINGMICROPHONE\0000 itself;
+    # creating ROOT\MEDIA\xxxx upfront would leave two devices ("2- Steam Streaming Microphone").
+    if (-not $d.HasDeviceInstall -and -not (Get-LbVirtualAudio $d.HardwareId)) {
+        Log "Creating the $Label ($($d.HardwareId))..."
         [LbDevice]::CreateRootDevice($d.HardwareId, 'MEDIA', $d.ClassGuid)
     }
     $out = & pnputil.exe /add-driver $d.Inf /install 2>&1
-    Log ("pnputil (audio): " + (($out | Where-Object { $_ }) -join ' | '))
-    for ($t = 0; $t -lt 15 -and -not (Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue); $t++) { Start-Sleep -Seconds 2 }
-    Get-LbVirtualAudio $d.HardwareId | ForEach-Object { Log "Virtual audio: $($_.FriendlyName), status $($_.Status)" }
-    Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { Log "Sound output: $($_.FriendlyName)" }
+    Log ("pnputil ($Label): " + (($out | Where-Object { $_ }) -join ' | '))
+    for ($t = 0; $t -lt 10 -and -not (Get-LbVirtualAudio $d.HardwareId | Where-Object { $_.Status -eq 'OK' }); $t++) { Start-Sleep -Seconds 2 }
+    Remove-LbDuplicateVirtualAudio $d $Label
+    Get-LbVirtualAudio $d.HardwareId | ForEach-Object { Log "Virtual $Label`: $($_.FriendlyName), status $($_.Status)" }
+}
+
+function Install-LbVirtualAudio {
+    # Virtual speaker (VB-CABLE) + dedicated virtual microphone (Steam Streaming Microphone) for voice chat
+    # + Steam Streaming Speakers, the sink Sunshine switches to while a stream runs (and back afterwards).
+    # WASAPI loopback of VB-CABLE returns only silence in these VMs, so Sunshine can't stream desktop audio from it.
+    Install-LbVirtualAudioDevice 'VirtualAudio' 'virtual speaker'
+    Install-LbVirtualAudioDevice 'VirtualMic' 'virtual microphone'
+    Install-LbVirtualAudioDevice 'VirtualSpeakers' 'stream speaker'
+    Set-LbDefaultAudioEndpoints
+    Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { Log "Sound endpoint: $($_.FriendlyName)" }
 }
 
 function Find-LbSunshineExe {
@@ -661,6 +949,7 @@ function Invoke-LbSunshineMsi {
     $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi.log`"") -Wait -PassThru
     Log "msiexec finished with code $($p.ExitCode)."
     if ($p.ExitCode -in 0, 3010) { Set-Content (Join-Path $Root 'sunshine-msi.sha256') (Get-LbSunshineMsiHash) -Encoding ASCII }
+    $p.ExitCode
 }
 
 function Update-LbSunshine {
@@ -672,25 +961,39 @@ function Update-LbSunshine {
     if ((Test-Path $marker) -and (Get-Content $marker -Raw).Trim() -eq $hash) { return }
     Log 'Updating Sunshine...'
     $before = (Get-FileHash $exe -Algorithm SHA256).Hash
-    Invoke-LbSunshineMsi
-    # An MSI with the same product version only does a maintenance run and may leave the old files: force a reinstall then.
-    $after = Find-LbSunshineExe
-    if ($after -and (Get-FileHash $after -Algorithm SHA256).Hash -eq $before) {
-        Log 'sunshine.exe did not change: forcing a reinstall.'
+    # Every MSI build has its own ProductCode and <MajorUpgrade AllowDowngrades="yes">, so a plain /i replaces the installed
+    # Sunshine (config, credentials and paired clients stay). REINSTALL=ALL/REINSTALLMODE do nothing here: msiexec treats
+    # the new ProductCode as not installed. Only if msiexec fails: clean uninstall + install, keeping the config folder.
+    $code = Invoke-LbSunshineMsi
+    if ($code -notin 0, 3010) {
+        Log 'msiexec failed: performing clean uninstall + install preserving config.'
         $msi = Join-Path $Root 'Sunshine-Windows-AMD64-installer.msi'
-        $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", 'REINSTALL=ALL', 'REINSTALLMODE=amus', '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi-reinstall.log`"") -Wait -PassThru
-        Log "msiexec (reinstall) finished with code $($p.ExitCode)."
-        $marker = Join-Path $Root 'sunshine-msi.sha256'
-        # A successful reinstall leaves exactly the MSI's files (even if they were already the same): don't repeat it at every start.
+        $svcStop = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
+        if ($svcStop) { Stop-Service $svcStop.Name -Force -ErrorAction SilentlyContinue }
+        Get-Process sunshine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        $cfgDir = Join-Path (Split-Path $exe) 'config'
+        $cfgBak = Join-Path $Root 'sunshine-config-bak'
+        if (Test-Path $cfgDir) {
+            New-Item -ItemType Directory -Force $cfgBak | Out-Null
+            Copy-Item (Join-Path $cfgDir '*') $cfgBak -Recurse -Force
+        }
+        $prod = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like '*Sunshine*' -and $_.PSChildName -match '^\{' } | Select-Object -First 1
+        if ($prod) { Start-Process msiexec.exe -ArgumentList @('/x', $prod.PSChildName, '/qn', '/norestart') -Wait | Out-Null }
+        $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$Root\sunshine-msi-clean.log`"") -Wait -PassThru
+        Log "msiexec (clean install) finished with code $($p.ExitCode)."
+        if (Test-Path $cfgBak) {
+            New-Item -ItemType Directory -Force $cfgDir | Out-Null
+            Copy-Item (Join-Path $cfgBak '*') $cfgDir -Recurse -Force
+        }
         if ($p.ExitCode -in 0, 3010) {
-            Set-Content $marker $hash -Encoding ASCII
+            Set-Content (Join-Path $Root 'sunshine-msi.sha256') $hash -Encoding ASCII
         } else {
-            # Without a confirmed new sunshine.exe, try again at the next start.
-            Remove-Item $marker -Force -ErrorAction SilentlyContinue
             Log 'Sunshine could not be updated: it will be tried again at the next start.'
         }
     }
-    $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
+    $after = Find-LbSunshineExe
+    if ($after -and (Get-FileHash $after -Algorithm SHA256).Hash -eq $before) { Log 'sunshine.exe is unchanged (the new MSI carries the same binary).' }    $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
     if ($svc) {
         Set-Service $svc.Name -StartupType Automatic -ErrorAction SilentlyContinue
         Start-Service $svc.Name -ErrorAction SilentlyContinue
@@ -702,7 +1005,7 @@ function Install-LbSunshine {
     $exe = Find-LbSunshineExe
     if (-not $exe) {
         Log 'Installing Sunshine...'
-        Invoke-LbSunshineMsi
+        $null = Invoke-LbSunshineMsi
         $exe = Find-LbSunshineExe
     }
     if (-not $exe) { Log 'Sunshine has not been installed.'; return }

@@ -93,13 +93,17 @@ static class SteamIsolation
             // 4. Point the Session user's HKU\<SID> Steam keys & steam:// protocol to this isolated instance.
             ApplyUserRegistry(windowsUser, userSteam, steamExe, ipcName, log);
 
-            // 5. Register transparent IFEO proxy so any Steam shortcut/launch inside a Session user auto-isolates.
+            // 5. Publish non-secret user->Steam mapping readable by non-elevated Session users (instance.json is Admin-only).
+            WriteUserSteamMarker(userSteam, windowsUser, steamExe, ipcName);
+            SyncSteamSessionsMap(storageRoot);
+
+            // 6. Register transparent IFEO proxy so any Steam shortcut/launch inside a Session user auto-isolates.
             EnsureIfeoProxy(log);
 
-            // 6. Remove any duplicate Steam shortcut on the user's desktop if Public Desktop already has Steam.lnk.
+            // 7. Remove any duplicate Steam shortcut on the user's desktop if Public Desktop already has Steam.lnk.
             SyncDesktopShortcut(windowsUser, steamExe, userSteam, ipcName);
 
-            // 7. Ensure Sunshine's apps.json has an isolated "Steam" entry.
+            // 8. Ensure Sunshine's apps.json has an isolated "Steam" entry.
             var appsPath = Path.Combine(storageRoot, "instances", instanceName, "sunshine", "apps.json");
             EnsureSunshineSteamApp(appsPath, steamExe, userSteam, ipcName);
 
@@ -236,6 +240,7 @@ static class SteamIsolation
     {
         try
         {
+            SyncSteamSessionsMap(storageRoot);
             bool anySession = InstanceStore.LoadAll(storageRoot)
                 .Any(d => d.Backend.Equals(LumenBox.Core.Backends.Session, StringComparison.OrdinalIgnoreCase));
             if (anySession) return;
@@ -245,6 +250,61 @@ static class SteamIsolation
                 key.DeleteValue("Debugger", throwOnMissingValue: false);
                 Log.Info("Removed Steam IFEO proxy (no Session users remain).");
             }
+        }
+        catch { }
+    }
+
+    private static void WriteUserSteamMarker(string userSteam, string windowsUser, string steamExe, string ipcName)
+    {
+        try
+        {
+            var marker = new JsonObject
+            {
+                ["user"] = windowsUser,
+                ["exe"] = steamExe,
+                ["ipc"] = ipcName,
+            };
+            File.WriteAllText(Path.Combine(userSteam, "lumenbox-steam.json"),
+                marker.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+                new UTF8Encoding(false));
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Writes &lt;StorageRoot&gt;\steam-sessions.json (non-secret mapping: WindowsUser -> isolated steam.exe + IPC name)
+    /// readable by BUILTIN\Users so non-elevated SteamProxy processes can resolve their Session user without reading Admin-only instance.json.
+    /// </summary>
+    public static void SyncSteamSessionsMap(string storageRoot)
+    {
+        try
+        {
+            var map = new JsonObject();
+            foreach (var d in InstanceStore.LoadAll(storageRoot))
+            {
+                if (d.Error is not null || !d.Backend.Equals(LumenBox.Core.Backends.Session, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.IsNullOrWhiteSpace(d.WindowsUser)) continue;
+                var exe = Path.Combine(storageRoot, "instances", d.Name, "steam", "steam.exe");
+                if (!File.Exists(exe)) continue;
+                map[d.WindowsUser] = new JsonObject
+                {
+                    ["exe"] = exe,
+                    ["ipc"] = "lumenbox_" + d.Name.ToLowerInvariant(),
+                };
+            }
+
+            var path = Path.Combine(storageRoot, "steam-sessions.json");
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, map.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+
+            var sec = new FileSecurity();
+            sec.SetAccessRuleProtection(true, false);
+            sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+            new FileInfo(path).SetAccessControl(sec);
         }
         catch { }
     }

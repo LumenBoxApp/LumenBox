@@ -26,6 +26,7 @@ sealed partial class ServiceCore(Settings settings)
     public async Task RunAsync(CancellationToken ct)
     {
         Log.Info($"Service running. Module: {settings.ModulePath}. Data: {settings.StorageRoot}. Allowed users: {string.Join(", ", settings.AllowedSids)}.");
+        SteamIsolation.SyncSteamSessionsMap(settings.StorageRoot);
         var security = BuildPipeSecurity();
         var poller = Task.Run(() => DiskPollerAsync(ct));
         var pairer = Task.Run(() => new InvitePairer(settings).RunAsync(ct));
@@ -242,6 +243,21 @@ sealed partial class ServiceCore(Settings settings)
                 bool ok = await api.UnpairByUuidAsync(req.ClientUuid.Trim(), cts.Token);
                 return ok ? PipeResponse.Done("Device unpaired from Sunshine.") : PipeResponse.Fail("Could not unpair that device.");
             }
+            case Commands.SunshineWeb:
+            {
+                var name = req.Name?.Trim().ToLowerInvariant();
+                if (!InstanceStore.IsValidName(name)) return PipeResponse.Fail("Invalid user name.");
+                var def = InstanceStore.LoadAll(settings.StorageRoot).FirstOrDefault(d => d.Name == name);
+                if (def is null) return PipeResponse.Fail($"The isolated user '{name}' doesn't exist.");
+                if (def.Error is not null) return PipeResponse.Fail(def.Error);
+                var login = InstanceStore.ReadSunshineLogin(settings.StorageRoot, name!);
+                if (login is null) return PipeResponse.Fail("Could not read Sunshine credentials.");
+                // The web UI listens on the base port + 1 (Sunshine's default layout), on the VM's IP or on this PC for Windows users.
+                var host = IsSession(def) ? "localhost" : def.Ip;
+                string? url = !string.IsNullOrEmpty(host) && def.Port is int webBase ? $"https://{host}:{webBase + 1}/" : null;
+                Log.Info($"'{name}': Sunshine web UI account shown in the app.");
+                return PipeResponse.Done(JsonSerializer.Serialize(new SunshineWebInfo { Url = url, User = login.User, Password = login.Password }, Protocol.Json));
+            }
             case Commands.Move:
                 return Move(req);
             case Commands.Resize:
@@ -409,7 +425,8 @@ sealed partial class ServiceCore(Settings settings)
                 return PipeResponse.Done($"Cloudflare WARP configured (organization {org}).");
             }
             default:
-                return await DispatchFeaturesAsync(req) ?? PipeResponse.Fail($"Unknown command: '{req.Cmd}'.");
+                return await DispatchFeaturesAsync(req) ?? await HandleV12Async(req)
+                    ?? PipeResponse.Fail($"Unknown command: '{req.Cmd}'.");
         }
     }
 

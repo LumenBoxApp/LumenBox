@@ -145,6 +145,16 @@ public static class Commands
     public const string Clients = "clients";
     /// <summary>Unpairs a Moonlight client by UUID (Name, ClientUuid).</summary>
     public const string UnpairClient = "unpair-client";
+    /// <summary>Sunshine web UI address and account of a user (Name). The reply's Message is a <see cref="SunshineWebInfo"/>.</summary>
+    public const string SunshineWeb = "sunshine-web";
+    /// <summary>Runs host diagnostics (TermService, TermWrap, LumenRds, ViGEmBus, GPU NVENC, storage).</summary>
+    public const string HealthCheck = "health-check";
+    /// <summary>Repairs a host health item (Target: "termservice", "termwrap", "lumenrds", or "all").</summary>
+    public const string HealthFix = "health-fix";
+    /// <summary>Lists Sunshine apps for a Session user (Name).</summary>
+    public const string SessionApps = "session-apps";
+    /// <summary>Saves Sunshine apps for a Session user (Name, Apps).</summary>
+    public const string SaveSessionApps = "save-session-apps";
 }
 
 /// <summary>A snapshot of a user's disk.</summary>
@@ -243,6 +253,37 @@ public sealed class PairedClientInfo
 {
     public string Uuid { get; set; } = "";
     public string Name { get; set; } = "";
+}
+
+/// <summary>Reply of <see cref="Commands.SunshineWeb"/>: where a user's Sunshine web UI is and its account.</summary>
+public sealed class SunshineWebInfo
+{
+    /// <summary>https address of the web UI as seen from this PC (null if the user has no address yet).</summary>
+    public string? Url { get; set; }
+    public string User { get; set; } = "";
+    public string Password { get; set; } = "";
+}
+
+/// <summary>Host diagnostic item returned by <see cref="Commands.HealthCheck"/>.</summary>
+public sealed class HealthItem
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary>"ok", "warn", or "error".</summary>
+    public string Status { get; set; } = "ok";
+    public string Detail { get; set; } = "";
+    public bool Fixable { get; set; }
+    public string? FixLabel { get; set; }
+}
+
+/// <summary>A Sunshine application entry from apps.json.</summary>
+public sealed class SunshineAppEntry
+{
+    public string Name { get; set; } = "";
+    public string? Cmd { get; set; }
+    public string? WorkingDir { get; set; }
+    public string? ImagePath { get; set; }
+    public bool Elevated { get; set; }
 }
 
 /// <summary>The web panel (manage the users from the phone).</summary>
@@ -408,6 +449,10 @@ public sealed class PipeRequest
     public string? RenderAdapter { get; set; }
     /// <summary>unpair-client: Sunshine client UUID.</summary>
     public string? ClientUuid { get; set; }
+    /// <summary>health-fix: target component id ("termservice", "termwrap", "lumenrds", "all").</summary>
+    public string? Target { get; set; }
+    /// <summary>save-session-apps: updated Sunshine app list.</summary>
+    public List<SunshineAppEntry>? Apps { get; set; }
 
     public PipeRequest() { }
     public PipeRequest(string cmd, string? name = null) { Cmd = cmd; Name = name; }
@@ -577,6 +622,8 @@ public sealed class InstanceStatus
     public int? SessionScale { get; set; }
     /// <summary>For Session backend: preferred DXGI GPU render adapter (null = Automatic).</summary>
     public string? RenderAdapter { get; set; }
+    /// <summary>For Session backend: display/capture engine identifier (e.g. "LumenRds", "RDP").</summary>
+    public string? DisplayEngine { get; set; }
 }
 
 public static class OutdatedParts

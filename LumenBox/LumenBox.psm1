@@ -1161,6 +1161,25 @@ function Copy-LbGuestFiles {
     } else {
         Write-Warning "There is no virtual audio driver in $(Join-Path (Get-LbPaths).Payload 'VirtualAudioDriver'): the user will have no sound."
     }
+    # Virtual microphone for client-to-host voice chat (SteamStreamingMicrophone): separate from the virtual speaker to avoid echo.
+    $mic = Get-LbHostMicDriverDir
+    if ($mic) {
+        $micDest = Join-Path $dest 'VirtualMic'
+        New-Item -ItemType Directory -Force $micDest | Out-Null
+        foreach ($f in 'SteamStreamingMicrophone.inf','steamstreamingmicrophone.cat','SteamStreamingMicrophone.sys','WdfCoinstaller01009.dll') {
+            $fp = Join-Path $mic $f
+            if (Test-Path $fp) { Copy-Item $fp $micDest -Force }
+        }
+    }
+    # Stream speaker (Steam Streaming Speakers): Sunshine switches to it while streaming. Loopback of VB-CABLE is silent in these VMs.
+    $spk = Get-LbHostSpeakersDriverDir
+    if ($spk) {
+        $spkDest = Join-Path $dest 'VirtualSpeakers'
+        New-Item -ItemType Directory -Force $spkDest | Out-Null
+        foreach ($f in $script:LbSpeakersDriverFiles) { Copy-Item (Join-Path $spk $f) $spkDest -Force }
+    } else {
+        Write-Warning "There is no SteamStreamingSpeakers driver in $(Join-Path (Get-LbPaths).Payload 'VirtualMicDriver'): streams will have no desktop sound."
+    }
     # Controllers: ViGEmBus (payload\ViGEmBus\ViGEmBus_*.exe). Sunshine uses it to create a virtual Xbox/DualShock controller.
     $vigem = Get-ChildItem (Join-Path (Get-LbPaths).Payload 'ViGEmBus') -Filter 'ViGEmBus_*.exe' -ErrorAction SilentlyContinue |
         Sort-Object Name -Descending | Select-Object -First 1
@@ -1199,24 +1218,61 @@ function Get-LbHostAudioDriverDir {
     if (Get-ChildItem $dir -Filter *.inf -Recurse -ErrorAction SilentlyContinue) { $dir }
 }
 
+function Get-LbHostMicDriverDir {
+    <# payload\VirtualMicDriver (or Steam's Common Files drivers folder if Steam is installed on the host):
+       SteamStreamingMicrophone.inf + .cat + .sys, signed by Microsoft WHQL, providing a dedicated virtual microphone
+       inside VMs separate from the VB-CABLE speaker. #>
+    $dir = Join-Path (Get-LbPaths).Payload 'VirtualMicDriver'
+    if (Test-Path (Join-Path $dir 'SteamStreamingMicrophone.inf')) { return $dir }
+    $steamDrv = Join-Path (${env:CommonProgramFiles(x86)}) 'Steam\drivers\Windows10\x64'
+    if ($steamDrv -and (Test-Path (Join-Path $steamDrv 'SteamStreamingMicrophone.inf'))) { return $steamDrv }
+}
+
+$script:LbSpeakersDriverFiles = 'SteamStreamingSpeakers.inf', 'steamstreamingspeakers.cat', 'SteamStreamingSpeakers.sys'
+
+function Get-LbHostSpeakersDriverDir {
+    <# payload\VirtualMicDriver (or Steam's Common Files drivers folder): SteamStreamingSpeakers.inf + .cat + .sys, signed by
+       Microsoft WHQL. Sunshine makes it the default speaker while a stream runs and captures it; WASAPI loopback of VB-CABLE
+       only returns silence in these VMs. #>
+    $steamDrv = Join-Path (${env:CommonProgramFiles(x86)}) 'Steam\drivers\Windows10\x64'
+    foreach ($dir in (Join-Path (Get-LbPaths).Payload 'VirtualMicDriver'), $steamDrv) {
+        if (-not $dir) { continue }
+        $missing = @($script:LbSpeakersDriverFiles | Where-Object { -not (Test-Path (Join-Path $dir $_)) })
+        if (-not $missing) { return $dir }
+    }
+}
+
 function Install-LumenBoxAudio {
     <#
-        Gives sound to a running user without restarting it: copies the driver from payload\VirtualAudioDriver and setup.ps1
-        to it and runs its Audio step. New users have it built in. With the user off, Update-LumenBoxGuest
-        and starting it also works.
+        Gives sound (and virtual microphone) to a running user without restarting it: copies the drivers from
+        payload\VirtualAudioDriver and payload\VirtualMicDriver plus setup.ps1 to it and runs its Audio step.
+        New users have it built in. With the user off, Update-LumenBoxGuest and starting it also works.
     #>
     [CmdletBinding()] param([Parameter(Mandatory)][string]$Name)
     Assert-LbAdmin
     $Instance = Read-LbInstance $Name
     $audio = Get-LbHostAudioDriverDir
     if (-not $audio) { throw "There is no virtual audio driver in $(Join-Path (Get-LbPaths).Payload 'VirtualAudioDriver')." }
+    $mic = Get-LbHostMicDriverDir
     $target = Get-LbRemoteTarget $Instance
     $s = New-PSSession @target -Credential (Get-LbCredentialObject $Instance) -ErrorAction Stop
     try {
         Invoke-Command -Session $s { New-Item -ItemType Directory -Force 'C:\LumenBox\VirtualAudio' | Out-Null }
         Copy-Item (Join-Path $audio '*') 'C:\LumenBox\VirtualAudio' -ToSession $s -Recurse -Force
+        if ($mic) {
+            Invoke-Command -Session $s { New-Item -ItemType Directory -Force 'C:\LumenBox\VirtualMic' | Out-Null }
+            foreach ($f in 'SteamStreamingMicrophone.inf','steamstreamingmicrophone.cat','SteamStreamingMicrophone.sys','WdfCoinstaller01009.dll') {
+                $fp = Join-Path $mic $f
+                if (Test-Path $fp) { Copy-Item $fp 'C:\LumenBox\VirtualMic' -ToSession $s -Force }
+            }
+        }
+        $spk = Get-LbHostSpeakersDriverDir
+        if ($spk) {
+            Invoke-Command -Session $s { New-Item -ItemType Directory -Force 'C:\LumenBox\VirtualSpeakers' | Out-Null }
+            foreach ($f in $script:LbSpeakersDriverFiles) { Copy-Item (Join-Path $spk $f) 'C:\LumenBox\VirtualSpeakers' -ToSession $s -Force }
+        }
         Copy-Item (Join-Path $script:GuestDir 'setup.ps1') 'C:\LumenBox\setup.ps1' -ToSession $s -Force
-        Invoke-Command -Session $s { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\LumenBox\setup.ps1' -Stage Audio | Out-Null; Get-Content 'C:\LumenBox\setup-Audio.log' -Tail 8 }
+        Invoke-Command -Session $s { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\LumenBox\setup.ps1' -Stage Audio | Out-Null; Get-Content 'C:\LumenBox\setup-Audio.log' -Tail 12 }
     } finally { Remove-PSSession $s }
 }
 

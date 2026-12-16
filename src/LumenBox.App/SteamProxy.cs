@@ -52,11 +52,60 @@ static class SteamProxy
         string? storageRoot = ReadStorageRoot();
         if (string.IsNullOrWhiteSpace(storageRoot)) return false;
 
+        // 1. Primary: read non-secret world-readable steam-sessions.json (works for non-elevated Session users).
+        var mapFile = Path.Combine(storageRoot, "steam-sessions.json");
+        if (File.Exists(mapFile))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(mapFile));
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                    {
+                        if (!string.Equals(prop.Name, windowsUser, StringComparison.OrdinalIgnoreCase)) continue;
+                        var exe = prop.Value.TryGetProperty("exe", out var e) ? e.GetString() : null;
+                        var ipc = prop.Value.TryGetProperty("ipc", out var i) ? i.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(exe) && !string.IsNullOrWhiteSpace(ipc) && File.Exists(exe))
+                        {
+                            isolatedExe = exe;
+                            ipcName = ipc;
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
         var instancesDir = Path.Combine(storageRoot, "instances");
         if (!Directory.Exists(instancesDir)) return false;
 
+        // 2. Fallback: read per-instance non-secret lumenbox-steam.json inside the user-accessible steam\ folder.
         foreach (var dir in Directory.EnumerateDirectories(instancesDir))
         {
+            var marker = Path.Combine(dir, "steam", "lumenbox-steam.json");
+            if (File.Exists(marker))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(marker));
+                    var r = doc.RootElement;
+                    var u = r.TryGetProperty("user", out var up) ? up.GetString() : null;
+                    var exe = r.TryGetProperty("exe", out var ep) ? ep.GetString() : null;
+                    var ipc = r.TryGetProperty("ipc", out var ip) ? ip.GetString() : null;
+                    if (string.Equals(u, windowsUser, StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrWhiteSpace(exe) && !string.IsNullOrWhiteSpace(ipc) && File.Exists(exe))
+                    {
+                        isolatedExe = exe;
+                        ipcName = ipc;
+                        return true;
+                    }
+                }
+                catch { }
+            }
+
+            // 3. Last-resort fallback for elevated callers: instance.json.
             var instFile = Path.Combine(dir, "instance.json");
             if (!File.Exists(instFile)) continue;
             try

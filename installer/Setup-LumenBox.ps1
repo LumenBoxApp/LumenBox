@@ -42,6 +42,186 @@ function Stop-LbService {
     }
     $procs | Stop-Process -Force -ErrorAction SilentlyContinue
     foreach ($p in $procs) { try { $p.WaitForExit(15000) | Out-Null } catch { } }
+    # If TermService currently has our LumenTermWrap.dll or LumenRds.dll loaded, stop it so the installer can replace the DLLs on upgrade.
+    $tsParams = 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters'
+    $svcDll = (Get-ItemProperty $tsParams -Name ServiceDll -ErrorAction SilentlyContinue).ServiceDll
+    $termWrapLoaded = $svcDll -and ([IO.Path]::GetFileName($svcDll) -ieq 'LumenTermWrap.dll')
+    $lumenRdsKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\LumenRds'
+    $lumenRdsLoaded = (Test-Path $lumenRdsKey) -or (Test-Path '\\.\pipe\LumenRdsControl' -ErrorAction SilentlyContinue)
+    if ($termWrapLoaded -or $lumenRdsLoaded) {
+        $ts = Get-Service TermService -ErrorAction SilentlyContinue
+        if ($ts -and $ts.Status -ne 'Stopped') {
+            Write-Step 'Stopping TermService so LumenTermWrap.dll / LumenRds.dll can be updated...'
+            Stop-Service TermService -Force -ErrorAction SilentlyContinue
+            try { (Get-Service TermService).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
+        }
+    }
+}
+
+function Enable-LbTermSrvMultiSession([string]$Dir) {
+    $wrapperPath = Join-Path $Dir 'LumenTermWrap.dll'
+    if (-not (Test-Path -LiteralPath $wrapperPath)) {
+        Write-Step "Warning: LumenTermWrap.dll not found at $wrapperPath; skipping TermService unlock."
+        return
+    }
+
+    $tsKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService'
+    $tsParams = "$tsKey\Parameters"
+    $tsReg = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $paramsKey = $tsReg.CreateSubKey('SYSTEM\CurrentControlSet\Services\TermService\Parameters', $true)
+        $currentRaw = $paramsKey.GetValue('ServiceDll', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $currentExpanded = if ($currentRaw) { [Environment]::ExpandEnvironmentVariables(([string]$currentRaw).Trim()) } else { '' }
+        $currentFile = if ($currentExpanded) { [IO.Path]::GetFileName($currentExpanded) } else { '' }
+
+        # Respect any existing external wrapper (e.g. TermWrap.dll, rdpwrap.dll) already installed on this PC.
+        $externalActive = $currentFile -and ($currentFile -ine 'termsrv.dll') -and ($currentFile -ine 'LumenTermWrap.dll') -and (Test-Path -LiteralPath $currentExpanded)
+
+        # Ensure TermService is not Disabled (4 -> 3 Manual).
+        $svcKey = $tsReg.OpenSubKey('SYSTEM\CurrentControlSet\Services\TermService', $true)
+        if ($svcKey) {
+            if ($svcKey.GetValue('Start') -eq 4) {
+                $svcKey.SetValue('Start', 3, [Microsoft.Win32.RegistryValueKind]::DWord)
+                Write-Step 'Changed TermService StartType from Disabled to Manual.'
+            }
+            $svcKey.Dispose()
+        }
+
+        # Enable RDP and multi-session settings (including WinStations\RDP-Tcp for Windows 10/11 Home).
+        $tsCtrl = $tsReg.OpenSubKey('SYSTEM\CurrentControlSet\Control\Terminal Server', $true)
+        if ($tsCtrl) {
+            $tsCtrl.SetValue('fDenyTSConnections', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $tsCtrl.SetValue('fSingleSessionPerUser', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $tsCtrl.Dispose()
+        }
+        $rdpTcp = $tsReg.CreateSubKey('SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp', $true)
+        if ($rdpTcp) {
+            $rdpTcp.SetValue('fEnableWinStation', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            if ($null -eq $rdpTcp.GetValue('PortNumber')) { $rdpTcp.SetValue('PortNumber', 3389, [Microsoft.Win32.RegistryValueKind]::DWord) }
+            $maxInst = $rdpTcp.GetValue('MaxInstanceCount')
+            if (($null -eq $maxInst) -or (([uint32]$maxInst) -lt 2)) {
+                $rdpTcp.SetValue('MaxInstanceCount', -1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            }
+            if ($null -eq $rdpTcp.GetValue('SecurityLayer')) { $rdpTcp.SetValue('SecurityLayer', 1, [Microsoft.Win32.RegistryValueKind]::DWord) }
+            if ($null -eq $rdpTcp.GetValue('UserAuthentication')) { $rdpTcp.SetValue('UserAuthentication', 0, [Microsoft.Win32.RegistryValueKind]::DWord) }
+            $rdpTcp.Dispose()
+        }
+
+        if ($externalActive) {
+            Write-Step "TermService already uses external wrapper ($currentFile); leaving ServiceDll untouched."
+            $paramsKey.Dispose()
+            return
+        }
+
+        $unloadOnStop = $paramsKey.GetValue('ServiceDllUnloadOnStop')
+        $alreadySet = ($currentExpanded -ieq $wrapperPath) -and ($unloadOnStop -eq 1)
+        if (-not $alreadySet) {
+            if ($null -eq $paramsKey.GetValue('LumenBoxOriginalServiceDll')) {
+                $backupVal = if ([string]::IsNullOrWhiteSpace($currentRaw) -or ($currentFile -ieq 'LumenTermWrap.dll')) {
+                    '%SystemRoot%\System32\termsrv.dll'
+                } else {
+                    ([string]$currentRaw).Trim()
+                }
+                $paramsKey.SetValue('LumenBoxOriginalServiceDll', $backupVal, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            }
+            $paramsKey.SetValue('ServiceDll', $wrapperPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            $paramsKey.SetValue('ServiceDllUnloadOnStop', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            Write-Step "Configured TermService ServiceDll -> $wrapperPath"
+
+            $ts = Get-Service TermService -ErrorAction SilentlyContinue
+            if ($ts -and $ts.Status -ne 'Stopped') {
+                Write-Step 'Restarting TermService to load LumenTermWrap.dll...'
+                Stop-Service TermService -Force -ErrorAction SilentlyContinue
+                try { (Get-Service TermService).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
+                Start-Service TermService -ErrorAction SilentlyContinue
+                try { (Get-Service TermService).WaitForStatus('Running', [TimeSpan]::FromSeconds(15)) } catch { }
+            }
+        } else {
+            # If -Action Stop stopped TermService during upgrade, start it back up.
+            $ts = Get-Service TermService -ErrorAction SilentlyContinue
+            if ($ts -and $ts.Status -eq 'Stopped') {
+                Start-Service TermService -ErrorAction SilentlyContinue
+                try { (Get-Service TermService).WaitForStatus('Running', [TimeSpan]::FromSeconds(15)) } catch { }
+            }
+        }
+        $paramsKey.Dispose()
+    } finally {
+        $tsReg.Dispose()
+    }
+}
+
+function Register-LbLumenRds([string]$Dir) {
+    $rdsDll = Join-Path $Dir 'LumenRds.dll'
+    if (-not (Test-Path -LiteralPath $rdsDll)) {
+        Write-Step "LumenRds.dll not found at $rdsDll; skipping LumenRds registration."
+        return
+    }
+    $regsvr = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
+    & $regsvr /s $rdsDll
+    if ($LASTEXITCODE) {
+        Write-Step "Warning: regsvr32 LumenRds.dll returned exit code $LASTEXITCODE."
+        return
+    }
+    $tsReg = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $wsKey = $tsReg.CreateSubKey('SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\LumenRds', $true)
+        if ($wsKey) {
+            $wsKey.SetValue('LoadableProtocol_Object', '{7E4A8C31-9B2D-4F1E-8A5C-3D6E7F8A9B01}', [Microsoft.Win32.RegistryValueKind]::String)
+            $wsKey.Dispose()
+        }
+        Write-Step "Registered LumenRds.dll ($rdsDll)."
+    } finally {
+        $tsReg.Dispose()
+    }
+}
+
+function Unregister-LbLumenRds([string]$Dir) {
+    if ($Dir) {
+        $rdsDll = Join-Path $Dir 'LumenRds.dll'
+        if (Test-Path -LiteralPath $rdsDll) {
+            $regsvr = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
+            & $regsvr /u /s $rdsDll
+            if ($LASTEXITCODE) { Write-Step "Warning: regsvr32 /u LumenRds.dll returned exit code $LASTEXITCODE." }
+            else { Write-Step "Unregistered LumenRds.dll ($rdsDll)." }
+        }
+    }
+    $tsReg = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $tsReg.DeleteSubKeyTree('SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\LumenRds', $false)
+        $tsReg.DeleteSubKeyTree('SOFTWARE\Classes\CLSID\{7E4A8C31-9B2D-4F1E-8A5C-3D6E7F8A9B01}', $false)
+        Write-Step 'Removed WinStations\LumenRds registration.'
+    } finally {
+        $tsReg.Dispose()
+    }
+}
+
+function Restore-LbTermSrvServiceDll {
+    $tsReg = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $paramsKey = $tsReg.OpenSubKey('SYSTEM\CurrentControlSet\Services\TermService\Parameters', $true)
+        if (-not $paramsKey) { return }
+        try {
+            $currentRaw = $paramsKey.GetValue('ServiceDll', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $currentFile = if ($currentRaw) { [IO.Path]::GetFileName([Environment]::ExpandEnvironmentVariables(([string]$currentRaw).Trim())) } else { '' }
+            if ($currentFile -ine 'LumenTermWrap.dll') { return }
+
+            $backup = $paramsKey.GetValue('LumenBoxOriginalServiceDll', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $target = if ([string]::IsNullOrWhiteSpace($backup)) { '%SystemRoot%\System32\termsrv.dll' } else { ([string]$backup).Trim() }
+            $paramsKey.SetValue('ServiceDll', $target, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            $paramsKey.DeleteValue('LumenBoxOriginalServiceDll', $false)
+            Write-Step "Restored TermService ServiceDll -> $target"
+
+            $ts = Get-Service TermService -ErrorAction SilentlyContinue
+            if ($ts -and $ts.Status -ne 'Stopped') {
+                Stop-Service TermService -Force -ErrorAction SilentlyContinue
+                try { (Get-Service TermService).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
+                Start-Service TermService -ErrorAction SilentlyContinue
+                try { (Get-Service TermService).WaitForStatus('Running', [TimeSpan]::FromSeconds(15)) } catch { }
+            }
+        } finally { $paramsKey.Dispose() }
+    } finally {
+        $tsReg.Dispose()
+    }
 }
 
 # The user signed in on the PC (who installs), even if the installer runs elevated with another account.
@@ -171,6 +351,12 @@ try {
                 & sc.exe sdset $serviceName $sddl | Out-Null
                 if ($LASTEXITCODE) { Write-Step "Warning: I couldn't give permission on the service (sc sdset: $LASTEXITCODE)." }
             }
+            # Register LumenRds protocol listener and enable concurrent Windows sessions (Windows 10/11 Home & Pro) without Defender exclusions.
+            try { Register-LbLumenRds -Dir $InstallDir }
+            catch { Write-Step "Warning: could not register LumenRds.dll: $($_.Exception.Message)" }
+            try { Enable-LbTermSrvMultiSession -Dir $InstallDir }
+            catch { Write-Step "Warning: could not configure TermService multi-session: $($_.Exception.Message)" }
+
             # Without a hypervisor (Hyper-V just turned on, restart pending) the service starts anyway: the app will say what is missing.
             Write-Step 'Starting the service...'
             Start-Service $serviceName
@@ -190,6 +376,10 @@ try {
             }
             if (Get-Service $serviceName -ErrorAction SilentlyContinue) { Write-Step 'Removing the service...'; & sc.exe delete $serviceName | Out-Null }
             Remove-LbPreshutdownOrder
+            try { Unregister-LbLumenRds -Dir $InstallDir }
+            catch { Write-Step "Warning: could not unregister LumenRds.dll: $($_.Exception.Message)" }
+            try { Restore-LbTermSrvServiceDll }
+            catch { Write-Step "Warning: could not restore TermService ServiceDll: $($_.Exception.Message)" }
             # Firewall rules the service creates (Wake-on-LAN listener and web panel).
             foreach ($rule in 'LumenBox Wake-on-LAN', 'LumenBox web panel') { & netsh.exe advfirewall firewall delete rule name="$rule" | Out-Null }
             if (Test-Path $dataDir) { Remove-Item $dataDir -Recurse -Force -ErrorAction SilentlyContinue }

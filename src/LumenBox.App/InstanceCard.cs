@@ -51,7 +51,7 @@ public sealed class InstanceCard : INotifyPropertyChanged
     public string DiskLabel => IsSession ? L.T("DISK") : L.T("C: DISK");
     public string NetworkLabel => IsSession ? L.T("WINDOWS SESSION") : L.T("INTERNAL NETWORK");
     public string MoreToolTip => IsSession
-        ? L.T("More: idle shutdown, usage graph…")
+        ? L.T("More: display, apps, paired devices, idle shutdown, usage graph…")
         : L.T("More: snapshots, copies, backups, limits, game library, usage…");
     public string DeleteToolTip => IsSession
         ? L.T("Remove this user session from LumenBox")
@@ -414,7 +414,9 @@ public sealed class InstanceCard : INotifyPropertyChanged
     public Visibility KickVisibility => IsPlaying ? Visibility.Visible : Visibility.Collapsed;
     /// <summary>Disconnect whoever plays (restarts its Sunshine).</summary>
     public bool CanKick { get; private set; }
-    /// <summary>Small line with the extras: library, template, CPU limit, on demand, snapshots.</summary>
+    /// <summary>Compact Session display badge (e.g. "2560×1440 · 125% · RTX 4070").</summary>
+    public string SessionDisplayBadge { get; private set; } = "";
+    public Visibility SessionDisplayVisibility => SessionDisplayBadge.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string ExtrasText { get; private set; } = "";
     public Visibility ExtrasVisibility => ExtrasText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     /// <summary>The "More" menu (snapshots, copies, backups, limits, library, usage, on demand).</summary>
@@ -455,6 +457,33 @@ public sealed class InstanceCard : INotifyPropertyChanged
         if (s.IdleMinutes > 0) extras.Add(L.T("Shuts down after {0} min idle", s.IdleMinutes));
         if (s.SnapshotCount > 0) extras.Add(s.SnapshotCount == 1 ? L.T("1 snapshot") : L.T("{0} snapshots", s.SnapshotCount));
         ExtrasText = string.Join("  ·  ", extras);
+
+        if (session)
+        {
+            var disp = new List<string>
+            {
+                s.SessionWidth is int sw && s.SessionHeight is int sh ? $"{sw}×{sh}" : L.T("Auto display"),
+            };
+            if (s.SessionScale is int sc) disp.Add($"{sc}%");
+            if (s.RenderAdapter is { Length: > 0 } ra) disp.Add(ShortAdapter(ra));
+            if (s.DisplayEngine is { Length: > 0 } de) disp.Add(de);
+            SessionDisplayBadge = string.Join(" · ", disp);
+        }
+        else
+        {
+            SessionDisplayBadge = "";
+        }
+    }
+
+    private static string ShortAdapter(string name)
+    {
+        var s = name.Trim();
+        foreach (var prefix in new[] { "NVIDIA GeForce ", "AMD Radeon ", "Intel(R) ", "Intel " })
+        {
+            if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return s[prefix.Length..].Trim();
+        }
+        return s;
     }
 
     // ── Thumbnail of its screen (LumenShot inside the guest) ──

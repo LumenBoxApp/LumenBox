@@ -70,6 +70,13 @@
                         <TextBlock Text="{l:T 'Share'}" FontSize="12.5"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="HealthButton" Style="{StaticResource BaseButton}" Margin="8,0,0,0" Padding="10,8" Click="Health_Click"
+                        AutomationProperties.Name="{l:T 'System health'}" ToolTip="{l:T 'Check system health and repair session prerequisites'}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE95E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="#2EF2B8" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                        <TextBlock Text="{l:T 'Health'}" FontSize="12.5"/>
+                    </StackPanel>
+                </Button>
                 <Button Style="{StaticResource IconButton}" Content="&#xE72C;" FontSize="14" Margin="8,0,0,0" Padding="9,7"
                         ToolTip="{l:T 'Refresh now'}" Click="Refresh_Click"/>
                 <Button x:Name="LangButton" Style="{StaticResource BaseButton}" Margin="8,0,0,0" Padding="10,8" Click="Lang_Click"
@@ -402,6 +409,10 @@
                                                         </StackPanel>
                                                         <TextBlock Text="{Binding InternalNameText}" Visibility="{Binding InternalNameVisibility}" FontSize="11" Foreground="{StaticResource Muted}"/>
                                                         <TextBlock Text="{Binding SubtitleText}" FontSize="11.5" Foreground="{Binding SubtitleBrush}"/>
+                                                        <Border Visibility="{Binding SessionDisplayVisibility}" CornerRadius="6" Padding="7,2" Margin="0,4,0,0"
+                                                                Background="#142EF2B8" BorderBrush="#332EF2B8" BorderThickness="1" HorizontalAlignment="Left">
+                                                            <TextBlock Text="{Binding SessionDisplayBadge}" FontSize="10.5" Foreground="#2EF2B8" FontFamily="{StaticResource MonoFont}"/>
+                                                        </Border>
                                                         <TextBlock Text="{Binding ExtrasText}" Visibility="{Binding ExtrasVisibility}" FontSize="11" Foreground="{StaticResource Cyan}" Opacity="0.85" TextWrapping="Wrap"/>
                                                     </StackPanel>
                                                 </DockPanel>

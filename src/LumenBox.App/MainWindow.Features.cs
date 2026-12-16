@@ -30,8 +30,10 @@ public partial class MainWindow
                 ? System.IO.Path.Combine(root, "logs", card.Name, "sunshine.log")
                 : null;
             menu.Items.Add(Item(L.T("Display settings…"), "\uE7F4", () => ShowTool(new SessionDisplayWindow(card, _lastList?.RenderAdapters)), card.CanChange));
+            menu.Items.Add(Item(L.T("Apps…"), "\uE71D", () => ShowTool(new SessionAppsWindow(card)), card.CanMore));
             menu.Items.Add(Item(L.T("Paired devices…"), "\uE703", () => new ClientsWindow(card) { Owner = this }.Show(),
                 card.IsRunning && s.Sunshine == SunshineStates.Listening));
+            menu.Items.Add(Item(L.T("Sunshine web UI…"), "", () => new SunshineWebWindow(card) { Owner = this }.Show()));
             menu.Items.Add(Item(L.T("View Sunshine log…"), "\uE7BA",
                 () => { if (sunLog is not null) new LogWindow($"{card.Title} · Sunshine", sunLog) { Owner = this }.Show(); },
                 sunLog is not null && System.IO.File.Exists(sunLog)));
@@ -53,6 +55,7 @@ public partial class MainWindow
             menu.Items.Add(Item(L.T("Move to another drive…"), "", () => ShowTool(new MoveWindow(card)), change && lib?.EditingBy != card.Name));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L.T("CPU limit and priority…"), "\uE9D9", () => ShowTool(new LimitsWindow(card)), change));
+        menu.Items.Add(Item(L.T("Sunshine web UI…"), "", () => new SunshineWebWindow(card) { Owner = this }.Show()));
         menu.Items.Add(Item(L.T("Start and shut down by itself…"), "\uE7E8", () => ShowTool(new OnDemandWindow(card)), card.CanMore));
         menu.Items.Add(Item(L.T("Paired devices…"), "\uE703", () => new ClientsWindow(card) { Owner = this }.Show(),
             card.IsRunning && s.Sunshine == SunshineStates.Listening));
@@ -145,6 +148,12 @@ public partial class MainWindow
     {
         var sessionUsers = _cards.Where(c => c.IsSession).Select(c => c.Name).ToList();
         ShowTool(new ControllersWindow(sessionUsers));
+    }
+
+    private async void Health_Click(object sender, RoutedEventArgs e)
+    {
+        new HealthWindow { Owner = this }.ShowDialog();
+        await RefreshAsync();
     }
 
     private async void Library_Click(object sender, RoutedEventArgs e)

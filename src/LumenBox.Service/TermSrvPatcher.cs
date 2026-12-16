@@ -1,0 +1,331 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace LumenBox.Service;
+
+internal enum TermSrvStatus
+{
+    AlreadyUnlockedExternal,
+    AlreadyUnlockedLumenBox,
+    Unlocked,
+    WrapperMissing,
+    Failed
+}
+
+internal sealed record TermSrvResult(TermSrvStatus Status, string Message, bool ServiceRestarted);
+
+/// <summary>
+/// Automatically enables concurrent Windows user sessions on Windows 10/11 Home &amp; Pro
+/// by configuring TermService to load LumenTermWrap.dll (an in-memory SLPolicy/IAT wrapper)
+/// without modifying System32\termsrv.dll on disk and without adding any Defender exclusions.
+/// Respects any existing external wrapper (e.g. TermWrap.dll, rdpwrap.dll) already configured.
+/// </summary>
+internal static class TermSrvPatcher
+{
+    private const string TermServiceKeyPath = @"SYSTEM\CurrentControlSet\Services\TermService";
+    private const string TermServiceParamsKeyPath = @"SYSTEM\CurrentControlSet\Services\TermService\Parameters";
+    private const string TerminalServerKeyPath = @"SYSTEM\CurrentControlSet\Control\Terminal Server";
+    private const string RdpTcpKeyPath = @"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp";
+    private const string WrapperDllName = "LumenTermWrap.dll";
+    private const string BackupValueName = "LumenBoxOriginalServiceDll";
+    private const string DefaultTermSrvDll = @"%SystemRoot%\System32\termsrv.dll";
+
+    private const uint SC_MANAGER_CONNECT = 0x0001;
+    private const uint SERVICE_QUERY_STATUS = 0x0004;
+    private const uint SERVICE_START = 0x0010;
+    private const uint SERVICE_STOP = 0x0020;
+    private const uint SERVICE_CONTROL_STOP = 0x00000001;
+    private const uint SERVICE_STOPPED = 1;
+    private const uint SERVICE_RUNNING = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_STATUS
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenSCManagerW(string? machineName, string? databaseName, uint desiredAccess);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenServiceW(IntPtr scManager, string serviceName, uint desiredAccess);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatus(IntPtr service, out SERVICE_STATUS status);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool StartServiceW(IntPtr service, int numServiceArgs, IntPtr serviceArgVectors);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ControlService(IntPtr service, uint control, out SERVICE_STATUS status);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CloseServiceHandle(IntPtr handle);
+
+    /// <summary>Returns true if TermService\Parameters\ServiceDll points to an existing wrapper DLL (not raw termsrv.dll).</summary>
+    public static bool IsConcurrentRdpReady()
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var p = hklm.OpenSubKey(TermServiceParamsKeyPath);
+            var raw = p?.GetValue("ServiceDll", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+
+            var expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+            var file = Path.GetFileName(expanded);
+            return !file.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase) && File.Exists(expanded);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Ensures TermService is unlocked for concurrent sessions on Windows 10/11 Home &amp; Pro.
+    /// Leaves existing external wrappers (TermWrap/RDPWrap) untouched.
+    /// </summary>
+    public static TermSrvResult EnsureUnlocked(Action<string>? log = null, bool allowServiceRestart = true)
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var paramsKey = hklm.CreateSubKey(TermServiceParamsKeyPath, writable: true);
+            if (paramsKey is null)
+                return new TermSrvResult(TermSrvStatus.Failed, "Could not open TermService\\Parameters registry key.", false);
+
+            var currentRaw = paramsKey.GetValue("ServiceDll", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            var currentExpanded = string.IsNullOrWhiteSpace(currentRaw)
+                ? string.Empty
+                : Environment.ExpandEnvironmentVariables(currentRaw.Trim());
+            var currentFile = string.IsNullOrWhiteSpace(currentExpanded) ? string.Empty : Path.GetFileName(currentExpanded);
+
+            // Respect any existing external wrapper (e.g. Duo's TermWrap.dll or RDPWrap's rdpwrap.dll).
+            if (!string.IsNullOrEmpty(currentFile)
+                && !currentFile.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase)
+                && !currentFile.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(currentExpanded))
+            {
+                EnsureTermServiceNotDisabled(hklm, log);
+                EnsureRdpRegistrySettings(hklm, log);
+                return new TermSrvResult(
+                    TermSrvStatus.AlreadyUnlockedExternal,
+                    $"External TermService wrapper is already active ({currentFile}).",
+                    false);
+            }
+
+            var wrapperPath = Path.Combine(AppContext.BaseDirectory, WrapperDllName);
+            if (!File.Exists(wrapperPath))
+            {
+                return new TermSrvResult(
+                    TermSrvStatus.WrapperMissing,
+                    $"{WrapperDllName} was not found at '{wrapperPath}'.",
+                    false);
+            }
+
+            EnsureTermServiceNotDisabled(hklm, log);
+            EnsureRdpRegistrySettings(hklm, log);
+
+            var unloadOnStop = paramsKey.GetValue("ServiceDllUnloadOnStop");
+            bool alreadyConfigured = currentExpanded.Equals(wrapperPath, StringComparison.OrdinalIgnoreCase)
+                && unloadOnStop is int u && u == 1;
+
+            if (alreadyConfigured)
+            {
+                return new TermSrvResult(
+                    TermSrvStatus.AlreadyUnlockedLumenBox,
+                    "LumenTermWrap.dll is already configured for TermService.",
+                    false);
+            }
+
+            // Preserve original ServiceDll (if not already backed up) so Uninstall can restore it cleanly.
+            if (paramsKey.GetValue(BackupValueName) is null)
+            {
+                var backupVal = string.IsNullOrWhiteSpace(currentRaw) ||
+                    currentFile.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase)
+                    ? DefaultTermSrvDll
+                    : currentRaw.Trim();
+                paramsKey.SetValue(BackupValueName, backupVal, RegistryValueKind.ExpandString);
+            }
+
+            paramsKey.SetValue("ServiceDll", wrapperPath, RegistryValueKind.ExpandString);
+            paramsKey.SetValue("ServiceDllUnloadOnStop", 1, RegistryValueKind.DWord);
+            log?.Invoke($"Configured TermService\\Parameters\\ServiceDll -> {wrapperPath}");
+
+            bool restarted = false;
+            if (allowServiceRestart && IsTermServiceRunning())
+            {
+                log?.Invoke("Restarting TermService to load LumenTermWrap.dll...");
+                restarted = RestartTermService(log);
+            }
+
+            return new TermSrvResult(
+                TermSrvStatus.Unlocked,
+                "Enabled concurrent Windows sessions via LumenTermWrap.dll.",
+                restarted);
+        }
+        catch (Exception ex)
+        {
+            return new TermSrvResult(TermSrvStatus.Failed, "Failed to configure TermService: " + ex.Message, false);
+        }
+    }
+
+    /// <summary>Restores the original ServiceDll if LumenTermWrap.dll is currently configured.</summary>
+    public static bool Restore(Action<string>? log = null)
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var paramsKey = hklm.OpenSubKey(TermServiceParamsKeyPath, writable: true);
+            if (paramsKey is null) return false;
+
+            var currentRaw = paramsKey.GetValue("ServiceDll", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            var currentFile = string.IsNullOrWhiteSpace(currentRaw)
+                ? string.Empty
+                : Path.GetFileName(Environment.ExpandEnvironmentVariables(currentRaw.Trim()));
+
+            if (!currentFile.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var backup = paramsKey.GetValue(BackupValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            var target = string.IsNullOrWhiteSpace(backup) ? DefaultTermSrvDll : backup.Trim();
+
+            paramsKey.SetValue("ServiceDll", target, RegistryValueKind.ExpandString);
+            paramsKey.DeleteValue(BackupValueName, throwOnMissingValue: false);
+            log?.Invoke($"Restored TermService\\Parameters\\ServiceDll -> {target}");
+
+            if (IsTermServiceRunning())
+                RestartTermService(log);
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke("Warning: failed to restore TermService ServiceDll: " + ex.Message);
+            return false;
+        }
+    }
+
+    private static void EnsureTermServiceNotDisabled(RegistryKey hklm, Action<string>? log)
+    {
+        using var svcKey = hklm.OpenSubKey(TermServiceKeyPath, writable: true);
+        if (svcKey is null) return;
+        if (svcKey.GetValue("Start") is int start && start == 4)
+        {
+            // 3 = Manual (DemandStart). EnsureTermServiceRunning starts it when needed.
+            svcKey.SetValue("Start", 3, RegistryValueKind.DWord);
+            log?.Invoke("Changed TermService StartType from Disabled to Manual.");
+        }
+    }
+
+    private static void EnsureRdpRegistrySettings(RegistryKey hklm, Action<string>? log)
+    {
+        using (var ts = hklm.OpenSubKey(TerminalServerKeyPath, writable: true))
+        {
+            if (ts is not null)
+            {
+                ts.SetValue("fDenyTSConnections", 0, RegistryValueKind.DWord);
+                ts.SetValue("fSingleSessionPerUser", 0, RegistryValueKind.DWord);
+            }
+        }
+
+        // Windows 10/11 Home may lack or disable WinStations\RDP-Tcp; ensure it exists and is enabled.
+        using var rdpTcp = hklm.CreateSubKey(RdpTcpKeyPath, writable: true);
+        if (rdpTcp is not null)
+        {
+            rdpTcp.SetValue("fEnableWinStation", 1, RegistryValueKind.DWord);
+            if (rdpTcp.GetValue("PortNumber") is null)
+                rdpTcp.SetValue("PortNumber", 3389, RegistryValueKind.DWord);
+            if (rdpTcp.GetValue("MaxInstanceCount") is not int maxInst || (uint)maxInst < 2)
+                rdpTcp.SetValue("MaxInstanceCount", unchecked((int)0xFFFFFFFF), RegistryValueKind.DWord);
+            if (rdpTcp.GetValue("SecurityLayer") is null)
+                rdpTcp.SetValue("SecurityLayer", 1, RegistryValueKind.DWord);
+            if (rdpTcp.GetValue("UserAuthentication") is null)
+                rdpTcp.SetValue("UserAuthentication", 0, RegistryValueKind.DWord);
+        }
+        else
+        {
+            log?.Invoke("Warning: could not open or create WinStations\\RDP-Tcp.");
+        }
+    }
+
+    private static bool IsTermServiceRunning()
+    {
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero) return false;
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, "TermService", SERVICE_QUERY_STATUS);
+            if (svc == IntPtr.Zero) return false;
+            try
+            {
+                return QueryServiceStatus(svc, out var st) && st.dwCurrentState == SERVICE_RUNNING;
+            }
+            finally { CloseServiceHandle(svc); }
+        }
+        finally { CloseServiceHandle(scm); }
+    }
+
+    private static bool RestartTermService(Action<string>? log)
+    {
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero) return false;
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, "TermService", SERVICE_QUERY_STATUS | SERVICE_STOP | SERVICE_START);
+            if (svc == IntPtr.Zero)
+            {
+                log?.Invoke($"Warning: could not open TermService for restart (Win32 error {Marshal.GetLastWin32Error()}).");
+                return false;
+            }
+            try
+            {
+                if (QueryServiceStatus(svc, out var st) && st.dwCurrentState != SERVICE_STOPPED)
+                {
+                    ControlService(svc, SERVICE_CONTROL_STOP, out _);
+                    var stopDeadline = Environment.TickCount64 + 15_000;
+                    while (Environment.TickCount64 < stopDeadline)
+                    {
+                        Thread.Sleep(250);
+                        if (QueryServiceStatus(svc, out st) && st.dwCurrentState == SERVICE_STOPPED)
+                            break;
+                    }
+                    if (st.dwCurrentState != SERVICE_STOPPED)
+                    {
+                        log?.Invoke("Warning: TermService did not stop within 15 s.");
+                        return false;
+                    }
+                }
+
+                if (!StartServiceW(svc, 0, IntPtr.Zero))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != 1056) // ERROR_SERVICE_ALREADY_RUNNING
+                    {
+                        log?.Invoke($"Warning: StartService(TermService) failed (Win32 error {err}).");
+                        return false;
+                    }
+                }
+
+                var startDeadline = Environment.TickCount64 + 15_000;
+                while (Environment.TickCount64 < startDeadline)
+                {
+                    Thread.Sleep(250);
+                    if (QueryServiceStatus(svc, out var runSt) && runSt.dwCurrentState == SERVICE_RUNNING)
+                        return true;
+                }
+                log?.Invoke("Warning: TermService did not reach Running state within 15 s.");
+                return false;
+            }
+            finally { CloseServiceHandle(svc); }
+        }
+        finally { CloseServiceHandle(scm); }
+    }
+}

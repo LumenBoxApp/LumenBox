@@ -160,7 +160,8 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
             lock (q) { q.Enqueue(point); while (q.Count > MaxPoints) q.Dequeue(); }
             if (w is null) continue;
 
-            if (!isSession) ApplyPriority(d, w);
+            if (isSession) ApplySessionPriority(d, w);
+            else ApplyPriority(d, w);
 
             // Idle: on for its minutes with nobody playing, and no action in progress → clean shutdown.
             if (onDemand.TryGetValue(d.Name, out var od) && od.IdleMinutes > 0 && ops.GetRunning(d.Name) is null
@@ -313,6 +314,24 @@ sealed class UsageMonitor(Settings settings, Operations ops, AutoStartStore stor
         if (!playing) { w.Stream = null; return; }
         w.Stream = new StreamStatus { SinceUtc = since, App = app, Resolution = resolution, Fps = fps };
         w.LastPlayedUtc = now;
+    }
+
+    private void ApplySessionPriority(InstanceDef d, UserWatch w)
+    {
+        bool streaming = w.Stream is not null;
+        var want = streaming ? ProcessPriorityClass.High : ProcessPriorityClass.Normal;
+        w.GameMode = streaming;
+        if (w.AppliedPriority == want || w.PriorityFailed) return;
+        try
+        {
+            if (sessions.SetSunshinePriority(d, want))
+                w.AppliedPriority = want;
+        }
+        catch (Exception ex)
+        {
+            w.PriorityFailed = true;
+            Log.Warn($"I couldn't change Sunshine priority for '{d.Name}': {ex.Message}");
+        }
     }
 
     /// <summary>

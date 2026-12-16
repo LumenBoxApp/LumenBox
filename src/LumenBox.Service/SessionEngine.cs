@@ -28,7 +28,7 @@ sealed class SessionEngine(Settings settings)
     private (DateTime At, List<DxgiAdapterInfo> Adapters) _gpuCache;
     private readonly object _gpuCacheLock = new();
 
-    private sealed record DxgiAdapterInfo(string Description, uint VendorId, uint DeviceId, uint SubSysId);
+    private sealed record DxgiAdapterInfo(string DisplayName, string Description, uint VendorId, uint DeviceId, uint SubSysId, long AdapterLuid);
 
     private sealed class RdpPipeConnection(NamedPipeServerStream pipe)
     {
@@ -146,7 +146,7 @@ sealed class SessionEngine(Settings settings)
     private string SunshineRuntimeDir => Path.Combine(settings.StorageRoot, "session-sunshine");
     private string RuntimeFile(string name) => Path.Combine(InstanceDir(name), "runtime.json");
 
-    /// <summary>Fast preflight check for concurrent Windows user sessions (TermService, TermWrap/RDPWrap, Sunshine MSI).</summary>
+    /// <summary>Fast preflight check for concurrent Windows user sessions (TermService, LumenTermWrap/TermWrap/RDPWrap, Sunshine MSI).</summary>
     public SessionCapabilities GetCapabilities()
     {
         bool termRunning = false;
@@ -169,19 +169,7 @@ sealed class SessionEngine(Settings settings)
         }
         catch { }
 
-        bool concurrentRdp = false;
-        try
-        {
-            using var p = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\TermService\Parameters");
-            var dll = p?.GetValue("ServiceDll") as string;
-            if (!string.IsNullOrWhiteSpace(dll))
-            {
-                var file = Path.GetFileName(Environment.ExpandEnvironmentVariables(dll.Trim()));
-                // Standard Windows client termsrv.dll blocks concurrent sessions; TermWrap/RDPWrap replaces or wraps it.
-                concurrentRdp = !file.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-        catch { }
+        bool concurrentRdp = TermSrvPatcher.IsConcurrentRdpReady();
 
         bool msiReady = FindSunshineMsi(out _) is not null ||
             (Directory.Exists(SunshineRuntimeDir) && Directory.EnumerateFiles(SunshineRuntimeDir, "sunshine.exe", SearchOption.AllDirectories).Any());
@@ -398,81 +386,106 @@ sealed class SessionEngine(Settings settings)
                 // Ensure any previous RDP loopback helper (e.g. from before a service restart) is closed first.
                 await CleanupRdpHelperAsync(def.Name, prev?.RdpPid, prev?.RdpStartTicksUtc, log, gracefulMs: 500);
 
-                var loopback = def.LoopbackIp ?? "127.0.0.10";
-                log($"Starting headless RDP loopback session for '{def.WindowsUser}' on {loopback}...");
-                rdpHandle = await StartRdpLoopbackAsync(def.Name, loopback, def.WindowsUser, password,
-                    def.SessionWidth, def.SessionHeight, def.SessionScale, log, ct);
-                if (rdpHandle is null)
-                    return (false, "Could not launch the headless RDP loopback helper.");
-
-                launchedNewRdp = true;
-                rdpPid = rdpHandle.Pid;
-                rdpStartTicksUtc = TryGetProcessStartTicksUtc(rdpHandle.Process);
-                // Persist RdpPid immediately so Stop/Kill can always clean it up if cancelled mid-start.
-                SaveRuntime(def.Name, new RuntimeState { RdpPid = rdpPid, RdpStartTicksUtc = rdpStartTicksUtc, SunshinePid = prev?.SunshinePid, SessionId = prev?.SessionId });
-
-                sessionId = 0;
-                var deadline = DateTime.UtcNow.AddSeconds(60);
-                while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+                // Prefer LumenRds custom RDS protocol listener when available; fall back to RDP loopback on any failure.
+                if (EnsureLumenRdsRegistered(log))
                 {
-                    await Task.Delay(500, ct);
-                    if (FindActiveSessionId(def.WindowsUser) is int sid && sid > 0)
+                    int? ldsSid = await TryStartSessionViaLumenRdsAsync(
+                        def.WindowsUser, password, def.SessionWidth, def.SessionHeight, log, ct);
+                    if (ldsSid is int newLdsSid && newLdsSid > 0)
                     {
-                        sessionId = sid;
-                        break;
+                        sessionId = newLdsSid;
+                        launchedNewRdp = true;
+                        log($"Windows session {sessionId} is active via LumenRds.");
+                        SaveRuntime(def.Name, new RuntimeState { RdpPid = null, RdpStartTicksUtc = null, SunshinePid = prev?.SunshinePid, SessionId = sessionId });
+
+                        log($"Waiting for desktop shell initialization inside session {sessionId}...");
+                        bool ldsShellReady = await WaitForSessionDesktopAsync(sessionId, null, TimeSpan.FromSeconds(20), ct);
+                        log(ldsShellReady
+                            ? $"Desktop shell is ready inside session {sessionId}."
+                            : $"Desktop shell not detected within 20 s inside session {sessionId}; proceeding with Sunshine startup.");
+
+                        await WaitForSessionDisplayReadyAsync(sessionId, null, TimeSpan.FromSeconds(5), ct);
                     }
-                    if (rdpHandle.HasExited)
+                }
+
+                if (sessionId <= 0)
+                {
+                    var loopback = def.LoopbackIp ?? "127.0.0.10";
+                    log($"Starting headless RDP loopback session for '{def.WindowsUser}' on {loopback}...");
+                    rdpHandle = await StartRdpLoopbackAsync(def.Name, loopback, def.WindowsUser, password,
+                        def.SessionWidth, def.SessionHeight, def.SessionScale, log, ct);
+                    if (rdpHandle is null)
+                        return (false, "Could not launch the headless RDP loopback helper.");
+
+                    launchedNewRdp = true;
+                    rdpPid = rdpHandle.Pid;
+                    rdpStartTicksUtc = TryGetProcessStartTicksUtc(rdpHandle.Process);
+                    // Persist RdpPid immediately so Stop/Kill can always clean it up if cancelled mid-start.
+                    SaveRuntime(def.Name, new RuntimeState { RdpPid = rdpPid, RdpStartTicksUtc = rdpStartTicksUtc, SunshinePid = prev?.SunshinePid, SessionId = prev?.SessionId });
+
+                    sessionId = 0;
+                    var deadline = DateTime.UtcNow.AddSeconds(60);
+                    while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
                     {
-                        await Task.WhenAny(rdpHandle.ReaderTask, Task.Delay(1000, ct));
+                        await Task.Delay(500, ct);
+                        if (FindActiveSessionId(def.WindowsUser) is int sid && sid > 0)
+                        {
+                            sessionId = sid;
+                            break;
+                        }
+                        if (rdpHandle.HasExited)
+                        {
+                            await Task.WhenAny(rdpHandle.ReaderTask, Task.Delay(1000, ct));
+                            var reason = rdpHandle.LastError;
+                            await CleanupRdpHelperAsync(def.Name, rdpPid, rdpStartTicksUtc, log);
+                            if (SessionProbe.GetState(def.WindowsUser).SessionId is int partialSid && partialSid > 0)
+                                TryLogoffSessionSafe(partialSid, def.WindowsUser, log);
+                            ClearRuntime(def.Name);
+                            var detail = string.IsNullOrWhiteSpace(reason)
+                                ? "Make sure concurrent RDP sessions (TermWrap/RDPWrap) are enabled on this PC."
+                                : reason;
+                            return (false, $"The RDP loopback client disconnected before the Windows session became active: {detail}");
+                        }
+                    }
+
+                    ct.ThrowIfCancellationRequested();
+
+                    if (sessionId <= 0)
+                    {
                         var reason = rdpHandle.LastError;
                         await CleanupRdpHelperAsync(def.Name, rdpPid, rdpStartTicksUtc, log);
                         if (SessionProbe.GetState(def.WindowsUser).SessionId is int partialSid && partialSid > 0)
                             TryLogoffSessionSafe(partialSid, def.WindowsUser, log);
                         ClearRuntime(def.Name);
-                        var detail = string.IsNullOrWhiteSpace(reason)
-                            ? "Make sure concurrent RDP sessions (TermWrap/RDPWrap) are enabled on this PC."
-                            : reason;
-                        return (false, $"The RDP loopback client disconnected before the Windows session became active: {detail}");
+                        var extra = string.IsNullOrWhiteSpace(reason)
+                            ? "On Windows 11 Pro/Home, concurrent sessions require multi-session RDP (TermWrap)."
+                            : $"Last RDP status: {reason}";
+                        return (false, $"Timed out after 60 s waiting for Windows to open an active session for '{def.WindowsUser}'. {extra}");
                     }
+
+                    log($"Windows session {sessionId} is active.");
+                    SaveRuntime(def.Name, new RuntimeState { RdpPid = rdpPid, RdpStartTicksUtc = rdpStartTicksUtc, SunshinePid = prev?.SunshinePid, SessionId = sessionId });
+
+                    // Wait for Windows shell initialization (especially important on first logon while profsvc creates the profile).
+                    log($"Waiting for desktop shell initialization inside session {sessionId}...");
+                    bool shellReady = await WaitForSessionDesktopAsync(sessionId, rdpHandle, TimeSpan.FromSeconds(20), ct);
+                    if (rdpHandle.HasExited)
+                    {
+                        await Task.WhenAny(rdpHandle.ReaderTask, Task.Delay(1000, ct));
+                        var reason = rdpHandle.LastError;
+                        await CleanupRdpHelperAsync(def.Name, rdpPid, rdpStartTicksUtc, log);
+                        TryLogoffSessionSafe(sessionId, def.WindowsUser, log);
+                        ClearRuntime(def.Name);
+                        var detail = string.IsNullOrWhiteSpace(reason) ? "RDP helper exited unexpectedly." : reason;
+                        return (false, $"The RDP loopback client disconnected while initializing session {sessionId}: {detail}");
+                    }
+                    log(shellReady
+                        ? $"Desktop shell is ready inside session {sessionId}."
+                        : $"Desktop shell not detected within 20 s inside session {sessionId}; proceeding with Sunshine startup.");
+
+                    // Wait for dwm.exe and WDDM display readiness (up to 5 s).
+                    await WaitForSessionDisplayReadyAsync(sessionId, rdpHandle, TimeSpan.FromSeconds(5), ct);
                 }
-
-                ct.ThrowIfCancellationRequested();
-
-                if (sessionId <= 0)
-                {
-                    var reason = rdpHandle.LastError;
-                    await CleanupRdpHelperAsync(def.Name, rdpPid, rdpStartTicksUtc, log);
-                    if (SessionProbe.GetState(def.WindowsUser).SessionId is int partialSid && partialSid > 0)
-                        TryLogoffSessionSafe(partialSid, def.WindowsUser, log);
-                    ClearRuntime(def.Name);
-                    var extra = string.IsNullOrWhiteSpace(reason)
-                        ? "On Windows 11 Pro/Home, concurrent sessions require multi-session RDP (TermWrap)."
-                        : $"Last RDP status: {reason}";
-                    return (false, $"Timed out after 60 s waiting for Windows to open an active session for '{def.WindowsUser}'. {extra}");
-                }
-
-                log($"Windows session {sessionId} is active.");
-                SaveRuntime(def.Name, new RuntimeState { RdpPid = rdpPid, RdpStartTicksUtc = rdpStartTicksUtc, SunshinePid = prev?.SunshinePid, SessionId = sessionId });
-
-                // Wait for Windows shell initialization (especially important on first logon while profsvc creates the profile).
-                log($"Waiting for desktop shell initialization inside session {sessionId}...");
-                bool shellReady = await WaitForSessionDesktopAsync(sessionId, rdpHandle, TimeSpan.FromSeconds(20), ct);
-                if (rdpHandle.HasExited)
-                {
-                    await Task.WhenAny(rdpHandle.ReaderTask, Task.Delay(1000, ct));
-                    var reason = rdpHandle.LastError;
-                    await CleanupRdpHelperAsync(def.Name, rdpPid, rdpStartTicksUtc, log);
-                    TryLogoffSessionSafe(sessionId, def.WindowsUser, log);
-                    ClearRuntime(def.Name);
-                    var detail = string.IsNullOrWhiteSpace(reason) ? "RDP helper exited unexpectedly." : reason;
-                    return (false, $"The RDP loopback client disconnected while initializing session {sessionId}: {detail}");
-                }
-                log(shellReady
-                    ? $"Desktop shell is ready inside session {sessionId}."
-                    : $"Desktop shell not detected within 20 s inside session {sessionId}; proceeding with Sunshine startup.");
-
-                // Brief settle window so WDDM RDPUDD display and audio endpoints finish initializing.
-                await Task.Delay(1000, ct);
             }
 
             // For LumenBox-managed accounts, hide Shut down / Restart from Windows Start menu (keep Disconnect & Sign out).
@@ -612,6 +625,8 @@ sealed class SessionEngine(Settings settings)
             KillSessionSunshineProcesses(sunSid, log);
 
         await CleanupRdpHelperAsync(def.Name, rt?.RdpPid, rt?.RdpStartTicksUtc, log, gracefulMs: force ? 400 : 1500);
+        if (rt?.RdpPid is null && sid is int ldsSid && ldsSid > 0)
+            await TryDisconnectLumenRdsAsync(ldsSid, log, ct);
 
         // Re-query session ID after disconnecting RDP loopback.
         var latest = SessionProbe.GetState(def.WindowsUser);
@@ -1079,43 +1094,87 @@ sealed class SessionEngine(Settings settings)
         return new string(chars);
     }
 
+    /// <summary>
+    /// Session users run Sunshine from an administrative extraction of the payload MSI. Each MSI build gets its own
+    /// folder (session-sunshine\v-&lt;sha256 prefix&gt;), so a new MSI is picked up at the next start of each user while
+    /// users still running the previous build keep their files unlocked-free. Older folders are removed when unused.
+    /// </summary>
     private async Task<string> EnsureSunshineExtractedAsync(Action<string> log, CancellationToken ct)
     {
-        string? FindExe() => Directory.Exists(SunshineRuntimeDir)
-            ? Directory.EnumerateFiles(SunshineRuntimeDir, "sunshine.exe", SearchOption.AllDirectories).FirstOrDefault()
+        static string? FindExeIn(string dir) => Directory.Exists(dir)
+            ? Directory.EnumerateFiles(dir, "sunshine.exe", SearchOption.AllDirectories).FirstOrDefault()
             : null;
 
-        var inProgressMarker = Path.Combine(SunshineRuntimeDir, ".extracting");
-        if (!File.Exists(inProgressMarker) && FindExe() is { } fastExisting)
+        var msi = FindSunshineMsi(out var searched);
+        if (msi is null)
+        {
+            // No payload MSI: keep using whatever was extracted before (any layout).
+            if (FindExeIn(SunshineRuntimeDir) is { } legacy) return legacy;
+            throw new FileNotFoundException($"Sunshine installer not found. Checked: {string.Join(", ", searched)}.");
+        }
+
+        string hash;
+        using (var fs = File.OpenRead(msi))
+            hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(fs, ct))[..12];
+        var target = Path.Combine(SunshineRuntimeDir, "v-" + hash);
+        var inProgressMarker = Path.Combine(target, ".extracting");
+        if (!File.Exists(inProgressMarker) && FindExeIn(target) is { } fastExisting)
             return fastExisting;
 
         await _extractGate.WaitAsync(ct);
         try
         {
-            if (!File.Exists(inProgressMarker) && FindExe() is { } existing)
+            if (!File.Exists(inProgressMarker) && FindExeIn(target) is { } existing)
                 return existing;
 
-            var msi = FindSunshineMsi(out var searched);
-            if (msi is null)
-                throw new FileNotFoundException($"Sunshine installer not found. Checked: {string.Join(", ", searched)}.");
-
             EnsureAdminOnlyDirectory(SunshineRuntimeDir);
+            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);   // a half-finished extraction
+            Directory.CreateDirectory(target);
             File.WriteAllText(inProgressMarker, DateTime.UtcNow.ToString("o"));
-            log("Extracting isolated Sunshine binaries from payload MSI (once)...");
+            log($"Extracting Sunshine for Windows users from {Path.GetFileName(msi)} ({hash})...");
             var (ok, err) = await RunProcessAsync(
                 Path.Combine(Environment.SystemDirectory, "msiexec.exe"),
-                ["/a", msi, "/qn", $"TARGETDIR={SunshineRuntimeDir}"],
-                SunshineRuntimeDir, ct);
+                ["/a", msi, "/qn", $"TARGETDIR={target}"],
+                target, ct);
             if (!ok) throw new InvalidOperationException("msiexec extract failed: " + err);
 
-            var exe = FindExe() ?? throw new FileNotFoundException("sunshine.exe not found after extracting MSI.");
+            var exe = FindExeIn(target) ?? throw new FileNotFoundException("sunshine.exe not found after extracting MSI.");
             try { File.Delete(inProgressMarker); } catch { }
+            RemoveOldSunshineExtractions(target, log);
             return exe;
         }
         finally
         {
             _extractGate.Release();
         }
+    }
+
+    /// <summary>Deletes earlier extractions (old flat layout and other v-* folders) whose files are not in use.</summary>
+    private void RemoveOldSunshineExtractions(string keep, Action<string> log)
+    {
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(SunshineRuntimeDir))
+            {
+                if (string.Equals(entry, keep, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    if (Directory.Exists(entry))
+                    {
+                        // Renaming fails while a sunshine.exe inside is running, so a user still on that build keeps all its files.
+                        var trash = entry.TrimEnd('\\') + ".old-" + Guid.NewGuid().ToString("N")[..6];
+                        Directory.Move(entry, trash);
+                        Directory.Delete(trash, recursive: true);
+                    }
+                    else File.Delete(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Still used by a running user: removed at a later extraction.
+                }
+            }
+        }
+        catch (Exception ex) { log("Could not clean old Sunshine extractions: " + ex.Message); }
     }
 
     private string? FindSunshineMsi(out List<string> searched)
@@ -1430,6 +1489,10 @@ sealed class SessionEngine(Settings settings)
 
     private static void EnsureHostRdpConfigured(Action<string> log)
     {
+        var termRes = TermSrvPatcher.EnsureUnlocked(log);
+        if (termRes.Status == TermSrvStatus.Failed)
+            log("Warning: " + termRes.Message);
+
         try
         {
             using (var ts = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Terminal Server", writable: true))
@@ -1450,6 +1513,258 @@ sealed class SessionEngine(Settings settings)
             }
         }
         catch (Exception ex) { log("Warning: could not update RDP registry settings: " + ex.Message); }
+    }
+
+    // ───────────────────────── LumenRds IPC & Registration ─────────────────────────
+
+    private const string LumenRdsClsid = "{7E4A8C31-9B2D-4F1E-8A5C-3D6E7F8A9B01}";
+    private const string LumenRdsPipeName = "LumenRdsControl";
+    private const uint LumenRdsMagic = 0x4C524453; // 'LRDS'
+    private const uint LumenRdsVersion = 1;
+
+    private enum LumenRdsCommand : uint
+    {
+        Ping = 0,
+        Connect = 1,
+        Disconnect = 2
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1, CharSet = CharSet.Unicode)]
+    private struct LumenRdsRequest
+    {
+        public uint Magic;
+        public uint Version;
+        public uint Command;
+        public uint TargetSessionId;
+        public ushort Width;
+        public ushort Height;
+        public ushort ColorDepth;
+        public ushort Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string UserName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string Domain;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string Password;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string InitialProgram;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string WorkDirectory;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct LumenRdsResponse
+    {
+        public uint Magic;
+        public uint Version;
+        public int HResult;
+        public uint SessionId;
+        public uint Win32Error;
+    }
+
+    private static bool EnsureLumenRdsRegistered(Action<string> log)
+    {
+        var dllPath = Path.Combine(AppContext.BaseDirectory, "LumenRds.dll");
+        if (!File.Exists(dllPath))
+            return false;
+
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+
+            bool comRegistered = false;
+            using (var inproc = hklm.OpenSubKey($@"SOFTWARE\Classes\CLSID\{LumenRdsClsid}\InprocServer32"))
+            {
+                var registeredPath = inproc?.GetValue(null) as string;
+                comRegistered = !string.IsNullOrWhiteSpace(registeredPath)
+                    && registeredPath.Trim().Equals(dllPath, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (!comRegistered)
+            {
+                var regsvr = Path.Combine(Environment.SystemDirectory, "regsvr32.exe");
+                using var proc = Process.Start(new ProcessStartInfo(regsvr, $"/s \"{dllPath}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                if (proc is null || !proc.WaitForExit(10000) || proc.ExitCode != 0)
+                {
+                    log($"Warning: regsvr32 LumenRds.dll failed (exit code {(proc?.HasExited == true ? proc.ExitCode : -1)}).");
+                    return false;
+                }
+            }
+
+            using var wsKey = hklm.CreateSubKey(@"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\LumenRds", writable: true);
+            if (wsKey is null)
+                return false;
+
+            var currentClsid = wsKey.GetValue("LoadableProtocol_Object") as string;
+            if (!string.Equals(currentClsid, LumenRdsClsid, StringComparison.OrdinalIgnoreCase))
+                wsKey.SetValue("LoadableProtocol_Object", LumenRdsClsid, RegistryValueKind.String);
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log("Warning: could not verify LumenRds registration: " + ex.Message);
+            return false;
+        }
+    }
+
+    private static async Task<LumenRdsResponse?> SendLumenRdsRequestAsync(
+        LumenRdsRequest request, int connectTimeoutMs, int ioTimeoutMs, CancellationToken ct)
+    {
+        using var pipe = new NamedPipeClientStream(".", LumenRdsPipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            connectCts.CancelAfter(connectTimeoutMs);
+            await pipe.ConnectAsync(connectCts.Token);
+        }
+
+        byte[] reqBytes = new byte[Marshal.SizeOf<LumenRdsRequest>()];
+        var reqHandle = GCHandle.Alloc(reqBytes, GCHandleType.Pinned);
+        try
+        {
+            Marshal.StructureToPtr(request, reqHandle.AddrOfPinnedObject(), false);
+        }
+        finally
+        {
+            reqHandle.Free();
+        }
+
+        using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        ioCts.CancelAfter(ioTimeoutMs);
+
+        try
+        {
+            await pipe.WriteAsync(reqBytes, ioCts.Token);
+            await pipe.FlushAsync(ioCts.Token);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(reqBytes);
+        }
+
+        byte[] respBytes = new byte[Marshal.SizeOf<LumenRdsResponse>()];
+        await pipe.ReadExactlyAsync(respBytes, ioCts.Token);
+
+        var respHandle = GCHandle.Alloc(respBytes, GCHandleType.Pinned);
+        try
+        {
+            return Marshal.PtrToStructure<LumenRdsResponse>(respHandle.AddrOfPinnedObject());
+        }
+        finally
+        {
+            respHandle.Free();
+        }
+    }
+
+    private static async Task<int?> TryStartSessionViaLumenRdsAsync(
+        string windowsUser, string password, int? width, int? height, Action<string> log, CancellationToken ct)
+    {
+        try
+        {
+            var ping = await SendLumenRdsRequestAsync(new LumenRdsRequest
+            {
+                Magic = LumenRdsMagic,
+                Version = LumenRdsVersion,
+                Command = (uint)LumenRdsCommand.Ping,
+                TargetSessionId = 0xFFFFFFFF,
+                UserName = string.Empty,
+                Domain = string.Empty,
+                Password = string.Empty,
+                InitialProgram = string.Empty,
+                WorkDirectory = string.Empty
+            }, connectTimeoutMs: 1500, ioTimeoutMs: 3000, ct);
+
+            if (ping is null || ping.Value.Magic != LumenRdsMagic || ping.Value.Version != LumenRdsVersion || ping.Value.HResult < 0)
+            {
+                log("LumenRds control pipe did not respond to Ping; falling back to RDP loopback.");
+                return null;
+            }
+
+            log($"Starting session for '{windowsUser}' via LumenRds...");
+            var resp = await SendLumenRdsRequestAsync(new LumenRdsRequest
+            {
+                Magic = LumenRdsMagic,
+                Version = LumenRdsVersion,
+                Command = (uint)LumenRdsCommand.Connect,
+                TargetSessionId = 0xFFFFFFFF,
+                Width = (ushort)Math.Clamp(width ?? 1920, 640, 7680),
+                Height = (ushort)Math.Clamp(height ?? 1080, 480, 4320),
+                ColorDepth = 32,
+                Flags = 0,
+                UserName = windowsUser,
+                Domain = Environment.MachineName,
+                Password = password,
+                InitialProgram = string.Empty,
+                WorkDirectory = string.Empty
+            }, connectTimeoutMs: 2000, ioTimeoutMs: 35000, ct);
+
+            if (resp is null || resp.Value.Magic != LumenRdsMagic || resp.Value.Version != LumenRdsVersion)
+            {
+                log("LumenRds returned an invalid response; falling back to RDP loopback.");
+                return null;
+            }
+
+            if (resp.Value.HResult < 0 || resp.Value.SessionId == 0 || resp.Value.SessionId == 0xFFFFFFFF)
+            {
+                log($"LumenRds Connect failed (HRESULT 0x{resp.Value.HResult:X8}, Win32 {resp.Value.Win32Error}); falling back to RDP loopback.");
+                return null;
+            }
+
+            int sid = (int)resp.Value.SessionId;
+            var activeDeadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < activeDeadline && !ct.IsCancellationRequested)
+            {
+                if (FindActiveSessionId(windowsUser) is int activeSid && activeSid > 0)
+                    return activeSid;
+                await Task.Delay(250, ct);
+            }
+
+            return sid;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log($"LumenRds unavailable ({ex.Message}); falling back to RDP loopback.");
+            return null;
+        }
+    }
+
+    private static async Task TryDisconnectLumenRdsAsync(int sessionId, Action<string> log, CancellationToken ct)
+    {
+        if (sessionId <= 0) return;
+        try
+        {
+            var resp = await SendLumenRdsRequestAsync(new LumenRdsRequest
+            {
+                Magic = LumenRdsMagic,
+                Version = LumenRdsVersion,
+                Command = (uint)LumenRdsCommand.Disconnect,
+                TargetSessionId = (uint)sessionId,
+                UserName = string.Empty,
+                Domain = string.Empty,
+                Password = string.Empty,
+                InitialProgram = string.Empty,
+                WorkDirectory = string.Empty
+            }, connectTimeoutMs: 1000, ioTimeoutMs: 3000, ct);
+
+            if (resp is { HResult: >= 0 })
+                log($"Disconnected LumenRds session {sessionId}.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Pipe may not be active if the session was not started via LumenRds; WTSLogoffSession handles cleanup.
+        }
     }
 
     /// <summary>Starts TermService (Remote Desktop Services) if it is stopped (default StartType is Manual on Windows 11).</summary>
@@ -1870,13 +2185,13 @@ sealed class SessionEngine(Settings settings)
         finally { WTSFreeMemory(buf); }
     }
 
-    private static async Task<bool> WaitForSessionDesktopAsync(int sessionId, RdpLaunchHandle rdpHandle, TimeSpan timeout, CancellationToken ct)
+    private static async Task<bool> WaitForSessionDesktopAsync(int sessionId, RdpLaunchHandle? rdpHandle, TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + timeout;
         var dwmFallbackAt = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
         {
-            if (rdpHandle.HasExited) return false;
+            if (rdpHandle is not null && rdpHandle.HasExited) return false;
 
             bool hasExplorer = false;
             bool hasDwm = false;
@@ -1900,8 +2215,125 @@ sealed class SessionEngine(Settings settings)
             }
 
             if (hasExplorer) return true;
-            if (hasDwm && rdpHandle.LoginComplete && DateTime.UtcNow >= dwmFallbackAt) return true;
+            if (hasDwm && (rdpHandle?.LoginComplete ?? true) && DateTime.UtcNow >= dwmFallbackAt) return true;
             await Task.Delay(500, ct);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Waits up to <paramref name="timeout"/> for dwm.exe to be running in <paramref name="sessionId"/>
+    /// and the session display to report readiness.
+    /// </summary>
+    private static async Task<bool> WaitForSessionDisplayReadyAsync(int sessionId, RdpLaunchHandle? rdpHandle, TimeSpan timeout, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            if (rdpHandle is not null && rdpHandle.HasExited) return false;
+            if (IsSessionDisplayReady(sessionId, requireClientDisplay: rdpHandle is not null)) return true;
+            await Task.Delay(150, ct);
+        }
+        return false;
+    }
+
+    private static bool IsSessionDisplayReady(int sessionId, bool requireClientDisplay)
+    {
+        bool hasDwm = false;
+        Process[] procs;
+        try { procs = Process.GetProcessesByName("dwm"); }
+        catch { return false; }
+
+        try
+        {
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (p.SessionId == sessionId && !p.HasExited) { hasDwm = true; break; }
+                }
+                catch { }
+            }
+        }
+        finally
+        {
+            foreach (var p in procs) p.Dispose();
+        }
+        if (!hasDwm) return false;
+
+        if (WTSQuerySessionInformationW(IntPtr.Zero, sessionId, WTS_INFO_CLASS.WTSConnectState, out var stateBuf, out var stateBytes) && stateBuf != IntPtr.Zero)
+        {
+            try
+            {
+                if (stateBytes >= 4 && Marshal.ReadInt32(stateBuf) != 0) // 0 == WTSActive
+                    return false;
+            }
+            finally { WTSFreeMemory(stateBuf); }
+        }
+
+        if (WTSQuerySessionInformationW(IntPtr.Zero, sessionId, WTS_INFO_CLASS.WTSClientDisplay, out var dispBuf, out var dispBytes) && dispBuf != IntPtr.Zero)
+        {
+            try
+            {
+                if (dispBytes >= Marshal.SizeOf<WTS_CLIENT_DISPLAY>())
+                {
+                    var disp = Marshal.PtrToStructure<WTS_CLIENT_DISPLAY>(dispBuf);
+                    if (disp.HorizontalResolution > 0 && disp.VerticalResolution > 0)
+                        return true;
+                }
+            }
+            finally { WTSFreeMemory(dispBuf); }
+        }
+
+        // Non-RDP sessions (e.g. LumenRds) may not populate WTSClientDisplay; active state + dwm.exe is ready.
+        return !requireClientDisplay;
+    }
+
+    /// <summary>
+    /// Sets CPU priority (e.g. High for Game Mode, Normal when idle) on a running Session's sunshine.exe process.
+    /// Returns true if applied or already set, false if no running sunshine.exe was found for the session.
+    /// </summary>
+    public bool SetSunshinePriority(InstanceDef def, ProcessPriorityClass priority)
+    {
+        var rt = LoadRuntime(def.Name);
+        if (rt?.SunshinePid is int pid && pid > 4)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                if (!p.HasExited && p.ProcessName.Equals("sunshine", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (p.PriorityClass != priority) p.PriorityClass = priority;
+                    return true;
+                }
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        int? sid = rt?.SessionId ?? SessionProbe.GetState(def.WindowsUser).SessionId;
+        if (sid is not int sessionId || sessionId <= 0) return false;
+
+        Process[] procs;
+        try { procs = Process.GetProcessesByName("sunshine"); }
+        catch { return false; }
+
+        try
+        {
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (p.SessionId != sessionId || p.HasExited) continue;
+                    if (p.PriorityClass != priority) p.PriorityClass = priority;
+                    return true;
+                }
+                catch (InvalidOperationException) { }
+            }
+        }
+        finally
+        {
+            foreach (var p in procs) p.Dispose();
         }
         return false;
     }
@@ -2047,7 +2479,7 @@ sealed class SessionEngine(Settings settings)
 
     /// <summary>Returns distinct hardware DXGI GPU adapter names on this PC (cached 60 s).</summary>
     public List<string> ListRenderAdapters()
-        => GetDxgiAdapters().Select(a => a.Description).ToList();
+        => GetDxgiAdapters().Select(a => a.DisplayName).ToList();
 
     private List<DxgiAdapterInfo> GetDxgiAdapters()
     {
@@ -2058,7 +2490,8 @@ sealed class SessionEngine(Settings settings)
         }
 
         var found = new List<DxgiAdapterInfo>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenLuids = new HashSet<long>();
+        var nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         try
         {
             Guid iid = typeof(IDXGIFactory1).GUID;
@@ -2076,8 +2509,14 @@ sealed class SessionEngine(Settings settings)
                                 const uint DXGI_ADAPTER_FLAG_SOFTWARE = 2;
                                 if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0) continue;
                                 var name = (desc.Description ?? "").Trim();
-                                if (name.Length > 0 && seen.Add(name))
-                                    found.Add(new DxgiAdapterInfo(name, desc.VendorId, desc.DeviceId, desc.SubSysId));
+                                if (name.Length == 0) continue;
+                                long luid = ((long)desc.AdapterLuidHigh << 32) | desc.AdapterLuidLow;
+                                if (!seenLuids.Add(luid)) continue;
+                                nameCounts.TryGetValue(name, out int count);
+                                count++;
+                                nameCounts[name] = count;
+                                var displayName = count > 1 ? $"{name} [{count}]" : name;
+                                found.Add(new DxgiAdapterInfo(displayName, name, desc.VendorId, desc.DeviceId, desc.SubSysId, luid));
                             }
                         }
                         finally { try { Marshal.ReleaseComObject(adapter); } catch { } }
@@ -2114,7 +2553,10 @@ sealed class SessionEngine(Settings settings)
 
             if (!string.IsNullOrWhiteSpace(renderAdapter))
             {
-                var info = GetDxgiAdapters().FirstOrDefault(a => a.Description.Equals(renderAdapter.Trim(), StringComparison.OrdinalIgnoreCase));
+                var trimmed = renderAdapter.Trim();
+                var adapters = GetDxgiAdapters();
+                var info = adapters.FirstOrDefault(a => a.DisplayName.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
+                        ?? adapters.FirstOrDefault(a => a.Description.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
                 if (info is not null && info.VendorId != 0 && info.DeviceId != 0)
                 {
                     var hwid = info.SubSysId != 0
@@ -2125,7 +2567,7 @@ sealed class SessionEngine(Settings settings)
                     if (!string.Equals(existing, updated, StringComparison.Ordinal))
                     {
                         prefs.SetValue("DirectXUserGlobalSettings", updated, RegistryValueKind.String);
-                        log($"Set DirectX render adapter preference for '{username}' to '{info.Description}' ({hwid}).");
+                        log($"Set DirectX render adapter preference for '{username}' to '{info.DisplayName}' ({hwid}).");
                     }
                 }
             }
@@ -2416,6 +2858,16 @@ sealed class SessionEngine(Settings settings)
     private enum WTS_INFO_CLASS
     {
         WTSUserName = 5,
+        WTSConnectState = 8,
+        WTSClientDisplay = 15,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WTS_CLIENT_DISPLAY
+    {
+        public uint HorizontalResolution;
+        public uint VerticalResolution;
+        public uint ColorDepth;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

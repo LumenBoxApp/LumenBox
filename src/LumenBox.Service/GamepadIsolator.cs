@@ -13,18 +13,27 @@ namespace LumenBox.Service;
 ///    streaming Session user's SessionId (and all child HID/XUSB devnodes).
 ///  - Supports explicit per-device assignments persisted in &lt;StorageRoot&gt;\gamepads.json.
 /// </summary>
-sealed class GamepadIsolator
+sealed class GamepadIsolator : IDisposable
 {
     private readonly string _storePath;
     private readonly object _gate = new();
+    private readonly object _notifyGate = new();
     private readonly HashSet<string> _autoPinned = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, uint> _autoVigemPinned = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _assignments = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, int> _lastRunningSessions = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, DateTime?> _lastStreamingSessions = new(StringComparer.OrdinalIgnoreCase);
     private bool _loaded;
+    private IntPtr _notifyHandle;
+    private CM_NOTIFY_CALLBACK? _pnpCallback;
+    private int _reconcileQueued;
+    private bool _disposed;
 
     public GamepadIsolator(string storageRoot)
     {
         _storePath = Path.Combine(storageRoot, "gamepads.json");
+        CleanupGhostVigemNodes();
+        RegisterPnpNotification();
     }
 
     public List<GamepadInfo> ListGamepads()
@@ -83,14 +92,23 @@ sealed class GamepadIsolator
     }
 
     /// <summary>
-    /// Called periodically by UsageMonitor: keeps physical and virtual ViGEmBus controllers isolated
-    /// across active Windows sessions, and clears automatic pins when no Session users are running.
+    /// Called periodically by UsageMonitor (10 s safety net) and immediately on HID PnP arrival:
+    /// keeps physical and virtual ViGEmBus controllers isolated across active Windows sessions,
+    /// and clears automatic pins when no Session users are running.
     /// </summary>
     public void Reconcile(IReadOnlyDictionary<string, int> runningSessions, IReadOnlyDictionary<string, DateTime?> streamingSessions)
     {
         lock (_gate)
         {
-            EnsureLoaded();
+            _lastRunningSessions = new Dictionary<string, int>(runningSessions, StringComparer.OrdinalIgnoreCase);
+            _lastStreamingSessions = new Dictionary<string, DateTime?>(streamingSessions, StringComparer.OrdinalIgnoreCase);
+            ReconcileLocked(_lastRunningSessions, _lastStreamingSessions);
+        }
+    }
+
+    private void ReconcileLocked(IReadOnlyDictionary<string, int> runningSessions, IReadOnlyDictionary<string, DateTime?> streamingSessions)
+    {
+        EnsureLoaded();
             var pads = EnumerateAllGamepads();
             var liveIds = pads.Select(p => p.InstanceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -179,12 +197,12 @@ sealed class GamepadIsolator
                     }
                 }
             }
-        }
     }
 
-    /// <summary>Clears all automatic DEVPKEY_Device_SessionId pins on service shutdown.</summary>
+    /// <summary>Clears all automatic DEVPKEY_Device_SessionId pins and unregisters PnP notifications on service shutdown.</summary>
     public void ClearAutoPins()
     {
+        UnregisterPnpNotification();
         lock (_gate)
         {
             foreach (var id in _autoPinned.Concat(_autoVigemPinned.Keys).ToList())
@@ -195,6 +213,144 @@ sealed class GamepadIsolator
             _autoPinned.Clear();
             _autoVigemPinned.Clear();
         }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ClearAutoPins();
+    }
+
+    private void RegisterPnpNotification()
+    {
+        try
+        {
+            HidD_GetHidGuid(out Guid hidGuid);
+            var filter = new CM_NOTIFY_FILTER
+            {
+                cbSize = (uint)Marshal.SizeOf<CM_NOTIFY_FILTER>(),
+                Flags = 0,
+                FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
+                Reserved = 0,
+                ClassGuid = hidGuid,
+            };
+            _pnpCallback = OnPnpNotification;
+            int cr = CM_Register_Notification(ref filter, IntPtr.Zero, _pnpCallback, out IntPtr handle);
+            if (cr == CR_SUCCESS)
+                _notifyHandle = handle;
+            else
+                Log.Warn($"Gamepad isolation: CM_Register_Notification failed (CR 0x{cr:X}); relying on 10 s Reconcile.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Gamepad isolation: could not register PnP notification: " + ex.Message);
+        }
+    }
+
+    private void UnregisterPnpNotification()
+    {
+        IntPtr handle;
+        lock (_notifyGate)
+        {
+            handle = _notifyHandle;
+            _notifyHandle = IntPtr.Zero;
+        }
+        if (handle != IntPtr.Zero)
+        {
+            try { CM_Unregister_Notification(handle); }
+            catch { }
+        }
+        _pnpCallback = null;
+    }
+
+    private uint OnPnpNotification(IntPtr hNotify, IntPtr context, int action, IntPtr eventData, uint eventDataSize)
+    {
+        if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && !Volatile.Read(ref _disposed))
+        {
+            if (Interlocked.CompareExchange(ref _reconcileQueued, 1, 0) == 0)
+                ThreadPool.UnsafeQueueUserWorkItem(static state => ((GamepadIsolator)state!).RunPnpReconcile(), this);
+        }
+        return 0;
+    }
+
+    private void RunPnpReconcile()
+    {
+        try
+        {
+            if (Volatile.Read(ref _disposed)) return;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                ReconcileLocked(_lastRunningSessions, _lastStreamingSessions);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Gamepad isolation PnP reconcile: " + ex.Message);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _reconcileQueued, 0);
+        }
+    }
+
+    /// <summary>Removes stale non-present (ghost) ViGEmBus child devnodes left over from previous runs.</summary>
+    private static void CleanupGhostVigemNodes()
+    {
+        try
+        {
+            var busIds = FindVigemBusDeviceIds();
+            if (busIds.Count == 0) return;
+            var busSet = new HashSet<string>(busIds, StringComparer.OrdinalIgnoreCase);
+
+            if (CM_Get_Device_ID_List_SizeW(out uint len, null, 0) != CR_SUCCESS || len == 0) return;
+            IntPtr buf = Marshal.AllocHGlobal((int)len * 2);
+            int removed = 0;
+            try
+            {
+                if (CM_Get_Device_ID_ListW(null, buf, len, 0) != CR_SUCCESS) return;
+                int offset = 0;
+                while (offset < (int)len)
+                {
+                    string? id = Marshal.PtrToStringUni(buf + offset * 2);
+                    if (string.IsNullOrEmpty(id)) break;
+                    offset += id.Length + 1;
+
+                    if (busSet.Contains(id)) continue;
+                    // Skip live/present devnodes; only clean up DN_NOT_PRESENT phantom nodes.
+                    if (CM_Locate_DevNodeW(out _, id, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS) continue;
+                    if (CM_Locate_DevNodeW(out uint phantomDn, id, CM_LOCATE_DEVNODE_PHANTOM) != CR_SUCCESS) continue;
+
+                    if (!IsVigemDescendant(phantomDn, busSet)) continue;
+                    if (CM_Uninstall_DevNode(phantomDn, 0) == CR_SUCCESS)
+                        removed++;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+
+            if (removed > 0)
+                Log.Info($"Gamepad isolation: removed {removed} ghost ViGEmBus PnP devnode(s) on startup.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Gamepad isolation ghost cleanup: " + ex.Message);
+        }
+    }
+
+    private static bool IsVigemDescendant(uint devInst, HashSet<string> vigemBusIds)
+    {
+        uint cur = devInst;
+        for (int depth = 0; depth < 3; depth++)
+        {
+            string? parentId = ReadStringProp(cur, DEVPKEY_Device_Parent);
+            if (string.IsNullOrEmpty(parentId)) return false;
+            if (vigemBusIds.Contains(parentId)) return true;
+            if (CM_Locate_DevNodeW(out uint parentDn, parentId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS &&
+                CM_Locate_DevNodeW(out parentDn, parentId, CM_LOCATE_DEVNODE_PHANTOM) != CR_SUCCESS)
+                return false;
+            cur = parentDn;
+        }
+        return false;
     }
 
     private static uint? ResolveTargetSessionId(string target, IReadOnlyDictionary<string, int> activeSessions)
@@ -434,7 +590,11 @@ sealed class GamepadIsolator
     // ───────────────────────── P/Invoke ─────────────────────────
 
     private const int CR_SUCCESS = 0;
+    private const uint CM_LOCATE_DEVNODE_NORMAL = 0x00000000;
+    private const uint CM_LOCATE_DEVNODE_PHANTOM = 0x00000001;
     private const uint CM_GETIDLIST_FILTER_PRESENT = 0x00000100;
+    private const int CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE = 0;
+    private const int CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL = 0;
     private const uint DEVPROP_TYPE_EMPTY = 0x00000000;
     private const uint DEVPROP_TYPE_UINT32 = 0x00000007;
     private const uint DEVPROP_TYPE_STRING = 0x00000012;
@@ -446,6 +606,20 @@ sealed class GamepadIsolator
     private static readonly DEVPROPKEY DEVPKEY_Device_SessionId = new() { fmtid = new Guid("83da6326-97a6-4088-9453-a1923f573b29"), pid = 6 };
     private static readonly DEVPROPKEY DEVPKEY_Device_DeviceDesc = new() { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 2 };
     private static readonly DEVPROPKEY DEVPKEY_Device_FriendlyName = new() { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+    private static readonly DEVPROPKEY DEVPKEY_Device_Parent = new() { fmtid = new Guid("4340a6c5-93fa-4706-972c-7b648008a5a7"), pid = 8 };
+
+    [StructLayout(LayoutKind.Explicit, Size = 416)]
+    private struct CM_NOTIFY_FILTER
+    {
+        [FieldOffset(0)] public uint cbSize;
+        [FieldOffset(4)] public uint Flags;
+        [FieldOffset(8)] public int FilterType;
+        [FieldOffset(12)] public uint Reserved;
+        [FieldOffset(16)] public Guid ClassGuid;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate uint CM_NOTIFY_CALLBACK(IntPtr hNotify, IntPtr context, int action, IntPtr eventData, uint eventDataSize);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DEVPROPKEY { public Guid fmtid; public uint pid; }
@@ -477,6 +651,9 @@ sealed class GamepadIsolator
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] private static extern int CM_Get_Device_ID_ListW(string? pszFilter, IntPtr Buffer, uint BufferLen, uint ulFlags);
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] private static extern int CM_Get_DevNode_PropertyW(uint dnDevInst, ref DEVPROPKEY PropertyKey, out uint PropertyType, IntPtr PropertyBuffer, ref uint PropertyBufferSize, uint ulFlags);
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] private static extern int CM_Set_DevNode_PropertyW(uint dnDevInst, ref DEVPROPKEY PropertyKey, uint PropertyType, IntPtr PropertyBuffer, uint PropertyBufferSize, uint ulFlags);
+    [DllImport("cfgmgr32.dll")] private static extern int CM_Register_Notification(ref CM_NOTIFY_FILTER pFilter, IntPtr pContext, CM_NOTIFY_CALLBACK pCallback, out IntPtr pNotifyContext);
+    [DllImport("cfgmgr32.dll")] private static extern int CM_Unregister_Notification(IntPtr NotifyContext);
+    [DllImport("cfgmgr32.dll")] private static extern int CM_Uninstall_DevNode(uint dnDevInst, uint ulFlags);
 
     [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid hidGuid);
     [DllImport("hid.dll")] private static extern bool HidD_GetPreparsedData(IntPtr HidDeviceObject, out IntPtr PreparsedData);
