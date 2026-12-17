@@ -201,7 +201,10 @@ end;
 procedure AddRunToLog(const LogPath, Action: String; Started: Boolean; Code: Integer);
 var
   Note: AnsiString;
-  Console: AnsiString;
+  Logged: AnsiString;
+  Extra: String;
+  Lines: TStringList;
+  I: Integer;
 begin
   Note := '';
   if not FileExists(LogPath) then
@@ -210,8 +213,23 @@ begin
     Note := Note + '[installer] Setup-LumenBox.ps1 -Action ' + Action + ' exit code: ' + IntToStr(Code) + #13#10
   else
     Note := Note + '[installer] PowerShell could not be started for -Action ' + Action + ': ' + SysErrorMessage(Code) + ' (' + IntToStr(Code) + ')' + #13#10;
-  if LoadStringFromFile(SetupConsole(), Console) and (Length(Trim(Console)) > 0) then
-    Note := Note + '[installer] PowerShell output:' + #13#10 + Console + #13#10;
+  // The script prints its log lines too: keep only what the log doesn't already have (errors, mostly).
+  if FileExists(SetupConsole()) then
+  begin
+    if not LoadStringFromFile(LogPath, Logged) then Logged := '';
+    Extra := '';
+    Lines := TStringList.Create;
+    try
+      Lines.LoadFromFile(SetupConsole());
+      for I := 0 to Lines.Count - 1 do
+        if (Trim(Lines[I]) <> '') and (Pos(Lines[I], Logged) = 0) then
+          Extra := Extra + Lines[I] + #13#10;
+    finally
+      Lines.Free;
+    end;
+    if Extra <> '' then
+      Note := Note + '[installer] PowerShell output:' + #13#10 + Extra;
+  end;
   DeleteFile(SetupConsole());
   if ExpandConstant('{log}') <> '' then
     Note := Note + '[installer] Inno Setup log: ' + ExpandConstant('{log}') + #13#10;

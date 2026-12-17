@@ -99,7 +99,8 @@ function Enable-LbTermSrvMultiSession([string]$Dir) {
             $rdpTcp.SetValue('fEnableWinStation', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
             if ($null -eq $rdpTcp.GetValue('PortNumber')) { $rdpTcp.SetValue('PortNumber', 3389, [Microsoft.Win32.RegistryValueKind]::DWord) }
             $maxInst = $rdpTcp.GetValue('MaxInstanceCount')
-            if (($null -eq $maxInst) -or (([uint32]$maxInst) -lt 2)) {
+            # 0xFFFFFFFF (read back as -1) means no limit; 0 or 1 would allow a single session.
+            if (($null -eq $maxInst) -or (([int64]$maxInst -ge 0) -and ([int64]$maxInst -lt 2))) {
                 $rdpTcp.SetValue('MaxInstanceCount', -1, [Microsoft.Win32.RegistryValueKind]::DWord)
             }
             if ($null -eq $rdpTcp.GetValue('SecurityLayer')) { $rdpTcp.SetValue('SecurityLayer', 1, [Microsoft.Win32.RegistryValueKind]::DWord) }
@@ -356,6 +357,12 @@ try {
             catch { Write-Step "Warning: could not register LumenRds.dll: $($_.Exception.Message)" }
             try { Enable-LbTermSrvMultiSession -Dir $InstallDir }
             catch { Write-Step "Warning: could not configure TermService multi-session: $($_.Exception.Message)" }
+            # -Action Stop may have stopped TermService to replace the DLLs: whatever happened above, start it again.
+            $ts = Get-Service TermService -ErrorAction SilentlyContinue
+            if ($ts -and $ts.Status -eq 'Stopped') {
+                Start-Service TermService -ErrorAction SilentlyContinue
+                try { (Get-Service TermService).WaitForStatus('Running', [TimeSpan]::FromSeconds(15)) } catch { }
+            }
 
             # Without a hypervisor (Hyper-V just turned on, restart pending) the service starts anyway: the app will say what is missing.
             Write-Step 'Starting the service...'
