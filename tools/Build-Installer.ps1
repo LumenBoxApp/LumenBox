@@ -111,7 +111,9 @@ Copy-Item (Join-Path $repo 'LumenBox') (Join-Path $app 'LumenBox') -Recurse
 Remove-Item (Join-Path $app 'LumenBox\config.json') -ErrorAction SilentlyContinue   # written by the installer
 $pl = Join-Path $app 'payload'
 New-Item -ItemType Directory -Force $pl | Out-Null
-foreach ($i in 'Sunshine-Windows-AMD64-installer.msi', 'VirtualDisplayDriver', 'VirtualAudioDriver', 'VirtualMicDriver', 'ViGEmBus') {
+# VirtualMicDriver (Valve's Steam Streaming Microphone and Speakers drivers) is not redistributed: the module takes them
+# from Steam's drivers folder on the PC (Get-LbHostMicDriverDir, Get-LbHostSpeakersDriverDir).
+foreach ($i in 'Sunshine-Windows-AMD64-installer.msi', 'VirtualDisplayDriver', 'VirtualAudioDriver', 'ViGEmBus') {
     $src = Join-Path $PayloadSource $i
     if (Test-Path $src) { Copy-Item $src $pl -Recurse } else { Write-Warning "There is no $i in the payload: it won't go in the installer." }
 }

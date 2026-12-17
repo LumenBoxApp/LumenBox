@@ -1376,7 +1376,7 @@
   "That controller is no longer connected.": "Ese mando ya no está conectado.",
   "Controller returned to automatic/shared mode.": "El mando volvió al modo automático/compartido.",
   "Controller isolated to session {0} ({1}).": "Mando aislado en la sesión {0} ({1}).",
-  "Controller assigned to \u0027{0}\u0027 (will isolate automatically when started).": "Mando asignado a \u0027{0}\u0027 (se aislará automáticamente al arrancar).",
+  "Controller assigned to '{0}' (will isolate automatically when started).": "Mando asignado a '{0}' (se aislará automáticamente al arrancar).",
   "Could not update controller isolation.": "No se pudo actualizar el aislamiento del mando.",
   "Display resolution": "Resolución de pantalla",
   "Display resolution…": "Resolución de pantalla…",
@@ -1454,9 +1454,13 @@
   "Sunshine web UI": "Web de Sunshine",
   "Sunshine web UI…": "Web de Sunshine…",
   "Sunshine settings of {0}, from this PC": "Ajustes de Sunshine de {0}, desde este PC",
-  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine\u0027s settings.": "El navegador avisa del certificado la primera vez: Sunshine usa uno propio. LumenBox ya empareja Moonlight por ti, así que solo lo necesitas para cambiar los ajustes de Sunshine.",
+  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine's settings.": "El navegador avisa del certificado la primera vez: Sunshine usa uno propio. LumenBox ya empareja Moonlight por ti, así que solo lo necesitas para cambiar los ajustes de Sunshine.",
   "Open in the browser": "Abrir en el navegador",
   "Could not read Sunshine credentials.": "No se pudieron leer las credenciales de Sunshine.",
   "This user has no address yet: start it once.": "Este usuario aún no tiene dirección: arráncalo una vez.",
-  "It is off: start it to open its Sunshine.": "Está apagado: arráncalo para abrir su Sunshine."
+  "It is off: start it to open its Sunshine.": "Está apagado: arráncalo para abrir su Sunshine.",
+  "Apps…": "Apps…",
+  "Check system health and repair session prerequisites": "Comprobar el estado del sistema y reparar lo que necesitan las sesiones",
+  "Health": "Estado",
+  "Manage the apps shown in Moonlight for {0}.": "Gestiona las apps que se ven en Moonlight para {0}."
 }

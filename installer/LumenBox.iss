@@ -177,9 +177,57 @@ begin
   Result := '-NoProfile -ExecutionPolicy Bypass -File ' + QuotePsArg(ScriptPath) + ' ' + Rest;
 end;
 
-function RunPs(const ScriptPath, Rest: String; var Code: Integer): Boolean;
+// What PowerShell prints (errors from before the script can write its own log, such as an execution policy set by
+// Group Policy or a parse error) goes here, and AddRunToLog moves it into the setup log.
+function SetupConsole(): String;
 begin
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), PsArgs(ScriptPath, Rest), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := ExpandConstant('{tmp}\LumenBox-setup.console.txt');
+end;
+
+function RunPs(const ScriptPath, Rest: String; var Code: Integer): Boolean;
+var
+  Ps: String;
+begin
+  Ps := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  Result := Exec(ExpandConstant('{cmd}'), '/S /C "' + QuotePsArg(Ps) + ' ' + PsArgs(ScriptPath, Rest) + ' >> ' + QuotePsArg(SetupConsole()) + ' 2>&1"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code);
+  // Without cmd.exe, run PowerShell directly and lose only its console output.
+  if not Result then
+    Result := Exec(Ps, PsArgs(ScriptPath, Rest), '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// Appends to the setup log what the installer knows about one run of Setup-LumenBox.ps1, so the log always exists
+// and says something useful even when PowerShell never started or stopped before writing to it.
+procedure AddRunToLog(const LogPath, Action: String; Started: Boolean; Code: Integer);
+var
+  Note: AnsiString;
+  Console: AnsiString;
+begin
+  Note := '';
+  if not FileExists(LogPath) then
+    Note := Note + '[installer] Setup-LumenBox.ps1 -Action ' + Action + ' wrote nothing to this log.' + #13#10;
+  if Started then
+    Note := Note + '[installer] Setup-LumenBox.ps1 -Action ' + Action + ' exit code: ' + IntToStr(Code) + #13#10
+  else
+    Note := Note + '[installer] PowerShell could not be started for -Action ' + Action + ': ' + SysErrorMessage(Code) + ' (' + IntToStr(Code) + ')' + #13#10;
+  if LoadStringFromFile(SetupConsole(), Console) and (Length(Trim(Console)) > 0) then
+    Note := Note + '[installer] PowerShell output:' + #13#10 + Console + #13#10;
+  DeleteFile(SetupConsole());
+  if ExpandConstant('{log}') <> '' then
+    Note := Note + '[installer] Inno Setup log: ' + ExpandConstant('{log}') + #13#10;
+  SaveStringToFile(LogPath, Note, True);
+end;
+
+// {tmp} is deleted when the installer closes, so a log named in an error message must be copied somewhere that stays.
+function KeepLog(const Target: String): String;
+begin
+  Result := Target;
+  ForceDirectories(ExtractFileDir(Target));
+  if not FileCopy(SetupLog(), Target, False) then
+  begin
+    Result := AddBackslash(GetTempDir()) + 'LumenBox-setup.log';
+    if not FileCopy(SetupLog(), Result, False) then Result := SetupLog();
+  end;
 end;
 
 function IsHomeEdition(): Boolean;
@@ -304,30 +352,36 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  Started: Boolean;
 begin
   Result := '';
   ExtractTemporaryFile('Setup-LumenBox.ps1');
   // Stops the service and closes the app of an earlier installation, so its files can be replaced.
-  RunPs(ExpandConstant('{tmp}\Setup-LumenBox.ps1'), '-Action Stop -InstallDir ' + QuotePsArg(ExpandConstant('{app}')) + ' -Log ' + QuotePsArg(SetupLog()), Code);
+  Started := RunPs(ExpandConstant('{tmp}\Setup-LumenBox.ps1'), '-Action Stop -InstallDir ' + QuotePsArg(ExpandConstant('{app}')) + ' -Log ' + QuotePsArg(SetupLog()), Code);
+  AddRunToLog(SetupLog(), 'Stop', Started, Code);
   if WizardIsTaskSelected('hyperv') then
   begin
-    if not RunPs(ExpandConstant('{tmp}\Setup-LumenBox.ps1'), '-Action Features -Log ' + QuotePsArg(SetupLog()), Code) then
-      Code := 1;
+    Started := RunPs(ExpandConstant('{tmp}\Setup-LumenBox.ps1'), '-Action Features -Log ' + QuotePsArg(SetupLog()), Code);
+    AddRunToLog(SetupLog(), 'Features', Started, Code);
+    if not Started then Code := 1;
     if Code = 3010 then NeedReboot := True
-    else if Code <> 0 then Result := FmtMessage(CustomMessage('HyperVFailed'), [SetupLog()]);
+    else if Code <> 0 then Result := FmtMessage(CustomMessage('HyperVFailed'), [KeepLog(AddBackslash(GetTempDir()) + 'LumenBox-setup.log')]);
   end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
+  Started: Boolean;
+  LogCopy: String;
 begin
   if CurStep = ssPostInstall then
   begin
-    if not RunPs(ExpandConstant('{app}\setup\Setup-LumenBox.ps1'),
-          '-Action Install -InstallDir ' + QuotePsArg(ExpandConstant('{app}')) + ' -StorageRoot ' + QuotePsArg(DataPage.Values[0]) + ' -Log ' + QuotePsArg(SetupLog()), Code) then
-      Code := 1;
-    FileCopy(SetupLog(), ExpandConstant('{app}\setup\install.log'), False);
+    Started := RunPs(ExpandConstant('{app}\setup\Setup-LumenBox.ps1'),
+          '-Action Install -InstallDir ' + QuotePsArg(ExpandConstant('{app}')) + ' -StorageRoot ' + QuotePsArg(DataPage.Values[0]) + ' -Log ' + QuotePsArg(SetupLog()), Code);
+    AddRunToLog(SetupLog(), 'Install', Started, Code);
+    if not Started then Code := 1;
+    LogCopy := KeepLog(ExpandConstant('{app}\setup\install.log'));
     // The language picked here is also the app's, unless the user already chose one in the app.
     if (ActiveLanguage() <> 'en') and not FileExists(ExpandConstant('{userappdata}\LumenBox\language.txt')) then
     begin
@@ -335,7 +389,7 @@ begin
       SaveStringToFile(ExpandConstant('{userappdata}\LumenBox\language.txt'), ActiveLanguage(), False);
     end;
     if Code <> 0 then
-      SuppressibleMsgBox(FmtMessage(CustomMessage('InstallFailed'), [ExpandConstant('{app}\setup\install.log')]), mbError, MB_OK, IDOK);
+      SuppressibleMsgBox(FmtMessage(CustomMessage('InstallFailed'), [LogCopy]), mbError, MB_OK, IDOK);
   end;
 end;
 

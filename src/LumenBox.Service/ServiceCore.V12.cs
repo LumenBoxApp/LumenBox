@@ -515,9 +515,10 @@ sealed partial class ServiceCore
     [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IV12AudioEndpointVolume
     {
-        [PreserveSig] int _0(); [PreserveSig] int _1(); [PreserveSig] int _2(); [PreserveSig] int _3();
+        [PreserveSig] int _0(); [PreserveSig] int _1(); [PreserveSig] int _2();
+        [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
         [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
-        [PreserveSig] int _5();
+        [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
         [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
         [PreserveSig] int _7(); [PreserveSig] int _8(); [PreserveSig] int _9(); [PreserveSig] int _10();
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
@@ -610,7 +611,14 @@ sealed partial class ServiceCore
                                 var ctx = Guid.Empty;
                                 if (vol.GetMute(out bool muted) == 0 && muted)
                                     vol.SetMute(false, ref ctx);
-                                if (vol.GetMasterVolumeLevelScalar(out float lvl) == 0 && lvl < 0.99f)
+                                if (flowName == "Capture")
+                                {
+                                    // Capture endpoints can have a boost range (Steam Streaming Microphone goes up to +30 dB, and 100% means
+                                    // +30 dB), which clips any normal voice. Keep the mic at unity gain (0 dB) when it is boosted or almost silent.
+                                    if (vol.GetMasterVolumeLevel(out float db) == 0 && (db > 0.5f || db < -40.0f))
+                                        vol.SetMasterVolumeLevel(0.0f, ref ctx);
+                                }
+                                else if (vol.GetMasterVolumeLevelScalar(out float lvl) == 0 && lvl < 0.99f)
                                     vol.SetMasterVolumeLevelScalar(1.0f, ref ctx);
                             }
                             finally { Marshal.ReleaseComObject(volObj); }

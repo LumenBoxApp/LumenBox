@@ -993,7 +993,8 @@ function Update-LbSunshine {
         }
     }
     $after = Find-LbSunshineExe
-    if ($after -and (Get-FileHash $after -Algorithm SHA256).Hash -eq $before) { Log 'sunshine.exe is unchanged (the new MSI carries the same binary).' }    $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
+    if ($after -and (Get-FileHash $after -Algorithm SHA256).Hash -eq $before) { Log 'sunshine.exe is unchanged (the new MSI carries the same binary).' }
+    $svc = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
     if ($svc) {
         Set-Service $svc.Name -StartupType Automatic -ErrorAction SilentlyContinue
         Start-Service $svc.Name -ErrorAction SilentlyContinue

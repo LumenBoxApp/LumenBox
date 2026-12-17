@@ -47,8 +47,15 @@ try {
     $obj = Join-Path $tmp 'LumenTermWrap.obj'
     $lib = Join-Path $tmp 'LumenTermWrap.lib'
     $cmd = "`"$vcvars`" >nul && rc /nologo /fo `"$res`" `"$rc`" && cl /nologo /O2 /MT /EHsc /W4 /WX /LD /Fo`"$obj`" `"$cpp`" `"$res`" /link /DEF:`"$def`" /OUT:`"$OutFile`" /IMPLIB:`"$lib`" /PDB:`"$pdb`" /OPT:REF /OPT:ICF"
-    & cmd.exe /c $cmd
-    if ($LASTEXITCODE) { throw "Compiling LumenTermWrap.dll failed (exit $LASTEXITCODE)." }
+    # vcvars64.bat calls vswhere.exe from PATH; the Visual Studio Installer folder usually isn't on it.
+    $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+    if ((Test-Path $installer) -and ($env:Path -notlike "*$installer*")) { $env:Path = "$installer;$env:Path" }
+    # PowerShell 5.1 turns any stderr line of a native command into an error under 'Stop': judge by the exit code instead.
+    $ErrorActionPreference = 'Continue'
+    & cmd.exe /c "$cmd 2>&1"
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code) { throw "Compiling LumenTermWrap.dll failed (exit $code)." }
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

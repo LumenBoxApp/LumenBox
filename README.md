@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://lumenboxapp.github.io/"><b>Website</b></a> ·
-  <a href="#-new-in-11"><b>New in 1.1</b></a> ·
+  <a href="#-new-in-12"><b>New in 1.2</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-play-with-friends"><b>Play with friends</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
@@ -70,6 +70,15 @@
   <img src="assets/readme/app-section.png" width="560" alt="A user card in LumenBox">
 </p>
 
+## 🆕 New in 1.2
+
+- **Windows users work out of the box:** the installer now enables concurrent Windows sessions itself, so you no longer need to install RDP Wrapper or TermWrap by hand. Uninstalling LumenBox puts Windows' own setting back.
+- **Voice chat in VM users:** the microphone of your Moonlight client reaches the VM as **Steam Streaming Microphone**, at its real pitch and without echo, ready for Discord or in-game chat. It needs Steam installed on the PC (LumenBox uses Valve's virtual audio drivers from it) and a Moonlight client with microphone support. Existing users get it with **Update**.
+- **System health:** one window checks everything Windows users need and repairs it in one click.
+- **Sunshine apps and web UI:** pick the apps Moonlight shows for each Windows user, and see the Sunshine web password or open its web UI from the PC.
+- **Faster controller isolation:** a controller is assigned to its session the moment it appears, and leftover virtual controllers are cleaned up.
+- **Installer logs:** if the installer can't finish, it now always leaves a log that explains why.
+
 ## 🆕 New in 1.1
 
 ### Two kinds of users
@@ -87,7 +96,7 @@ When you click **New user** you now choose what that user is:
 
 You can mix both on the same PC and pick per user. A Windows user uses a local account that LumenBox creates, or one you already have (**Test credentials** checks it first).
 
-> **Note:** Windows Pro and Home only allow one interactive session at a time. Before creating a Windows user, LumenBox checks whether your PC allows more and tells you if it doesn't.
+> **Note:** Windows Pro and Home only allow one interactive session at a time. Since 1.2 the installer lifts that limit for you; **Health** checks it and repairs it if a Windows update undoes it.
 
 ### What a Windows user gets
 

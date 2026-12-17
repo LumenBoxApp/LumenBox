@@ -1376,7 +1376,7 @@
   "That controller is no longer connected.": "该手柄已断开连接。",
   "Controller returned to automatic/shared mode.": "手柄已恢复为自动/共享模式。",
   "Controller isolated to session {0} ({1}).": "手柄已隔离到会话 {0} ({1})。",
-  "Controller assigned to \u0027{0}\u0027 (will isolate automatically when started).": "手柄已分配给 \u0027{0}\u0027（启动时自动隔离）。",
+  "Controller assigned to '{0}' (will isolate automatically when started).": "手柄已分配给 '{0}'（启动时自动隔离）。",
   "Could not update controller isolation.": "无法更新手柄隔离设置。",
   "Display resolution": "显示分辨率",
   "Display resolution…": "显示分辨率…",
@@ -1454,9 +1454,13 @@
   "Sunshine web UI": "Sunshine 网页界面",
   "Sunshine web UI…": "Sunshine 网页界面…",
   "Sunshine settings of {0}, from this PC": "在此电脑上打开 {0} 的 Sunshine 设置",
-  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine\u0027s settings.": "浏览器第一次会提示证书问题：Sunshine 使用自己的证书。LumenBox 已经帮你配对 Moonlight，只有修改 Sunshine 设置时才需要这个。",
+  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine's settings.": "浏览器第一次会提示证书问题：Sunshine 使用自己的证书。LumenBox 已经帮你配对 Moonlight，只有修改 Sunshine 设置时才需要这个。",
   "Open in the browser": "在浏览器中打开",
   "Could not read Sunshine credentials.": "无法读取 Sunshine 凭据。",
   "This user has no address yet: start it once.": "该用户还没有地址：请先启动一次。",
-  "It is off: start it to open its Sunshine.": "它已关闭：请先启动它再打开其 Sunshine。"
+  "It is off: start it to open its Sunshine.": "它已关闭：请先启动它再打开其 Sunshine。",
+  "Apps…": "应用…",
+  "Check system health and repair session prerequisites": "检查系统状态并修复会话所需的组件",
+  "Health": "状态",
+  "Manage the apps shown in Moonlight for {0}.": "管理 Moonlight 中为 {0} 显示的应用。"
 }

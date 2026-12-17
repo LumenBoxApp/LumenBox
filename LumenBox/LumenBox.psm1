@@ -1170,6 +1170,8 @@ function Copy-LbGuestFiles {
             $fp = Join-Path $mic $f
             if (Test-Path $fp) { Copy-Item $fp $micDest -Force }
         }
+    } else {
+        Write-Warning "Steam isn't installed on this PC, so there is no Steam Streaming Microphone driver to copy: the Moonlight microphone won't work in this user."
     }
     # Stream speaker (Steam Streaming Speakers): Sunshine switches to it while streaming. Loopback of VB-CABLE is silent in these VMs.
     $spk = Get-LbHostSpeakersDriverDir
@@ -1178,7 +1180,7 @@ function Copy-LbGuestFiles {
         New-Item -ItemType Directory -Force $spkDest | Out-Null
         foreach ($f in $script:LbSpeakersDriverFiles) { Copy-Item (Join-Path $spk $f) $spkDest -Force }
     } else {
-        Write-Warning "There is no SteamStreamingSpeakers driver in $(Join-Path (Get-LbPaths).Payload 'VirtualMicDriver'): streams will have no desktop sound."
+        Write-Warning "Steam isn't installed on this PC, so there is no Steam Streaming Speakers driver to copy: streams may have no desktop sound. Install Steam on this PC and click Update on the user."
     }
     # Controllers: ViGEmBus (payload\ViGEmBus\ViGEmBus_*.exe). Sunshine uses it to create a virtual Xbox/DualShock controller.
     $vigem = Get-ChildItem (Join-Path (Get-LbPaths).Payload 'ViGEmBus') -Filter 'ViGEmBus_*.exe' -ErrorAction SilentlyContinue |

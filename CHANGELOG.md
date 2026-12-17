@@ -1,5 +1,15 @@
 # LumenBox changelog
 
+## 1.2.0 (2026-12-17)
+
+- **Voice chat from Moonlight in VM users:** the client's microphone now reaches the VM as “Steam Streaming Microphone”, at the right pitch (stereo 48 kHz), at 0 dB and without echo. Desktop sound goes through “Steam Streaming Speakers” while streaming, because the VB-CABLE loopback was silent in these VMs. Both drivers are Valve's and are not bundled: LumenBox takes them from Steam on your PC, so install Steam on the PC for these to work. Existing users get it with “Update”. Needs a Moonlight build with microphone support.
+- **Windows users without installing anything by hand:** the installer now enables concurrent Windows sessions itself (LumenBox's own TermService wrapper and RDP protocol listener), so you no longer need RDP Wrapper or TermWrap. Uninstalling LumenBox restores Windows' own setting.
+- **System health:** a new window checks what Windows users need (concurrent sessions, Sunshine, virtual audio and microphone) and repairs it in one click.
+- **Sunshine apps and web UI:** manage the apps Moonlight shows for each Windows user, see each user's Sunshine web password and open its web UI from this PC.
+- **Controllers in Windows users:** controllers are isolated the moment they appear, instead of every few seconds, and leftover virtual controllers are cleaned up when the service starts.
+- Sunshine runs at high priority in game mode, the Sunshine used by Windows users is kept up to date, and Steam isolation sets its folder permissions correctly.
+- Fixed: when the installer couldn't finish its setup, the log it pointed to was sometimes missing (for example when PowerShell stopped before the setup script could write anything). The log now always exists and records the exit code, PowerShell's own output (such as an execution policy or parse error) and where the Inno Setup log is. If Hyper-V can't be enabled, its log is kept in `%TEMP%\LumenBox-setup.log` instead of a folder that is deleted when the installer closes.
+
 ## 1.1.0 (2026-12-13)
 
 - **Windows user sessions (no VM required):** when creating a new user you can now choose between a **Windows user** (concurrent Windows session on the host PC with isolated Sunshine, Moonlight port, and no Hyper-V or Windows 11 ISO required) or a **Virtual machine (VM)**.

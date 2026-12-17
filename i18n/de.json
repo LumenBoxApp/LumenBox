@@ -1376,7 +1376,7 @@
   "That controller is no longer connected.": "Dieser Controller ist nicht mehr verbunden.",
   "Controller returned to automatic/shared mode.": "Controller auf Automatik-/Geteilt-Modus zurückgesetzt.",
   "Controller isolated to session {0} ({1}).": "Controller auf Sitzung {0} ({1}) isoliert.",
-  "Controller assigned to \u0027{0}\u0027 (will isolate automatically when started).": "Controller \u0027{0}\u0027 zugewiesen (wird beim Start automatisch isoliert).",
+  "Controller assigned to '{0}' (will isolate automatically when started).": "Controller '{0}' zugewiesen (wird beim Start automatisch isoliert).",
   "Could not update controller isolation.": "Controller-Isolation konnte nicht aktualisiert werden.",
   "Display resolution": "Bildschirmauflösung",
   "Display resolution…": "Bildschirmauflösung…",
@@ -1454,9 +1454,13 @@
   "Sunshine web UI": "Sunshine-Weboberfläche",
   "Sunshine web UI…": "Sunshine-Weboberfläche…",
   "Sunshine settings of {0}, from this PC": "Sunshine-Einstellungen von {0}, von diesem PC aus",
-  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine\u0027s settings.": "Der Browser warnt beim ersten Mal vor dem Zertifikat: Sunshine verwendet ein eigenes. LumenBox koppelt Moonlight bereits für dich, das brauchst du nur, um Sunshine-Einstellungen zu ändern.",
+  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine's settings.": "Der Browser warnt beim ersten Mal vor dem Zertifikat: Sunshine verwendet ein eigenes. LumenBox koppelt Moonlight bereits für dich, das brauchst du nur, um Sunshine-Einstellungen zu ändern.",
   "Open in the browser": "Im Browser öffnen",
   "Could not read Sunshine credentials.": "Die Sunshine-Zugangsdaten konnten nicht gelesen werden.",
   "This user has no address yet: start it once.": "Dieser Benutzer hat noch keine Adresse: starte ihn einmal.",
-  "It is off: start it to open its Sunshine.": "Er ist aus: starte ihn, um sein Sunshine zu öffnen."
+  "It is off: start it to open its Sunshine.": "Er ist aus: starte ihn, um sein Sunshine zu öffnen.",
+  "Apps…": "Apps…",
+  "Check system health and repair session prerequisites": "Systemzustand prüfen und reparieren, was die Sitzungen brauchen",
+  "Health": "Zustand",
+  "Manage the apps shown in Moonlight for {0}.": "Die Apps verwalten, die Moonlight für {0} anzeigt."
 }

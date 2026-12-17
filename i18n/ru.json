@@ -1376,7 +1376,7 @@
   "That controller is no longer connected.": "Этот геймпад больше не подключён.",
   "Controller returned to automatic/shared mode.": "Геймпад возвращён в автоматический/общий режим.",
   "Controller isolated to session {0} ({1}).": "Геймпад изолирован в сессии {0} ({1}).",
-  "Controller assigned to \u0027{0}\u0027 (will isolate automatically when started).": "Геймпад назначен для \u0027{0}\u0027 (изолируется автоматически при запуске).",
+  "Controller assigned to '{0}' (will isolate automatically when started).": "Геймпад назначен для '{0}' (изолируется автоматически при запуске).",
   "Could not update controller isolation.": "Не удалось обновить изоляцию геймпада.",
   "Display resolution": "Разрешение экрана",
   "Display resolution…": "Разрешение экрана…",
@@ -1454,9 +1454,13 @@
   "Sunshine web UI": "Веб-интерфейс Sunshine",
   "Sunshine web UI…": "Веб-интерфейс Sunshine…",
   "Sunshine settings of {0}, from this PC": "Настройки Sunshine пользователя {0} с этого ПК",
-  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine\u0027s settings.": "В первый раз браузер предупредит о сертификате: у Sunshine он собственный. LumenBox уже сопрягает Moonlight за вас, так что это нужно только для изменения настроек Sunshine.",
+  "The browser warns about the certificate the first time: Sunshine uses its own. LumenBox already pairs Moonlight for you, so you only need this to change Sunshine's settings.": "В первый раз браузер предупредит о сертификате: у Sunshine он собственный. LumenBox уже сопрягает Moonlight за вас, так что это нужно только для изменения настроек Sunshine.",
   "Open in the browser": "Открыть в браузере",
   "Could not read Sunshine credentials.": "Не удалось прочитать учётные данные Sunshine.",
   "This user has no address yet: start it once.": "У этого пользователя ещё нет адреса: запустите его один раз.",
-  "It is off: start it to open its Sunshine.": "Он выключен: запустите его, чтобы открыть его Sunshine."
+  "It is off: start it to open its Sunshine.": "Он выключен: запустите его, чтобы открыть его Sunshine.",
+  "Apps…": "Приложения…",
+  "Check system health and repair session prerequisites": "Проверить состояние системы и исправить то, что нужно сеансам",
+  "Health": "Состояние",
+  "Manage the apps shown in Moonlight for {0}.": "Управление приложениями, которые Moonlight показывает для {0}."
 }
