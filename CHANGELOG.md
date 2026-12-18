@@ -1,12 +1,8 @@
 # LumenBox changelog
 
-## 1.2.1 (2026-12-18)
+## 1.2.0 (2026-12-18)
 
-- **Microphone for friends:** the friend program now installs the Moonlight build with microphone support (`050bc1c`), so friends playing in a VM player can use voice chat. The microphone stays off until they turn it on in Moonlight's settings.
-
-## 1.2.0 (2026-12-17)
-
-- **Voice chat from Moonlight in VM users:** the client's microphone now reaches the VM as “Steam Streaming Microphone”, at the right pitch (stereo 48 kHz), at 0 dB and without echo. Desktop sound goes through “Steam Streaming Speakers” while streaming, because the VB-CABLE loopback was silent in these VMs. Both drivers are Valve's and are not bundled: LumenBox takes them from Steam on your PC, so install Steam on the PC for these to work. Existing users get it with “Update”. Needs a Moonlight build with microphone support.
+- **Voice chat from Moonlight in VM users:** the client's microphone now reaches the VM as “Steam Streaming Microphone”, at the right pitch (stereo 48 kHz), at 0 dB and without echo. Desktop sound goes through “Steam Streaming Speakers” while streaming, because the VB-CABLE loopback was silent in these VMs. Both drivers are Valve's and are not bundled: LumenBox takes them from Steam on your PC, so install Steam on the PC for these to work. Existing users get it with “Update”. Needs a Moonlight build that can send the microphone, such as LumenBox's own ([Mau8283/moonlight-qt](https://github.com/Mau8283/moonlight-qt/releases/tag/lumenbox-050bc1c)), which the friend program now installs; the microphone stays off until it is turned on in Moonlight's settings.
 - **Windows users without installing anything by hand:** the installer now enables concurrent Windows sessions itself (LumenBox's own TermService wrapper and RDP protocol listener), so you no longer need RDP Wrapper or TermWrap. Uninstalling LumenBox restores Windows' own setting.
 - **System health:** a new window checks what Windows users need (concurrent sessions, Sunshine, virtual audio and microphone) and repairs it in one click.
 - **Sunshine apps and web UI:** manage the apps Moonlight shows for each Windows user, see each user's Sunshine web password and open its web UI from this PC.
