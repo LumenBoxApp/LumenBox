@@ -1066,12 +1066,12 @@ namespace LumenBoxInvite
             throw new Exception(L.T("I can’t reach “{0}”. It may be off: ask {1} to turn it on and click “Retry”.", _inv.Machine, _inv.Owner));
         }
 
-        // 3) Moonlight: LumenBox's build (Moonlight with video super resolution, github.com/Mau8283/moonlight-qt), always the
-        // exact version below. It is unsigned, so instead of a signature the .zip must have this SHA-256: a different file is
-        // never installed. To update it, publish a new release on the fork and change these three values.
-        const string MoonlightBuild = "2e435f";
-        const string MoonlightZipUrl = "https://github.com/Mau8283/moonlight-qt/releases/download/lumenbox-2e435f/Moonlight-LumenBox-x64-2e435f.zip";
-        const string MoonlightZipSha256 = "fc117a96a996cc805e4ab3116ec99e86c792dd9da37d37d86c7a6d5d11552ffe";
+        // 3) Moonlight: LumenBox's build (Moonlight with video super resolution and microphone, github.com/Mau8283/moonlight-qt),
+        // always the exact version below. It is unsigned, so instead of a signature the .zip must have this SHA-256: a different
+        // file is never installed. To update it, publish a new release on the fork and change these three values.
+        const string MoonlightBuild = "050bc1c";
+        const string MoonlightZipUrl = "https://github.com/Mau8283/moonlight-qt/releases/download/lumenbox-050bc1c/Moonlight-LumenBox-x64-050bc1c.zip";
+        const string MoonlightZipSha256 = "b2ef2d57d3229da2ae2d65a82eef1e158fa6ba74e4c0ab7ef6ed748d75c972a3";
 
         /// <summary>Where LumenBox's Moonlight lives (in Program Files: only an administrator can change it).</summary>
         static string MoonlightDir()

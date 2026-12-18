@@ -1,5 +1,9 @@
 # LumenBox changelog
 
+## 1.2.1 (2026-12-18)
+
+- **Microphone for friends:** the friend program now installs the Moonlight build with microphone support (`050bc1c`), so friends playing in a VM player can use voice chat. The microphone stays off until they turn it on in Moonlight's settings.
+
 ## 1.2.0 (2026-12-17)
 
 - **Voice chat from Moonlight in VM users:** the client's microphone now reaches the VM as “Steam Streaming Microphone”, at the right pitch (stereo 48 kHz), at 0 dB and without echo. Desktop sound goes through “Steam Streaming Speakers” while streaming, because the VB-CABLE loopback was silent in these VMs. Both drivers are Valve's and are not bundled: LumenBox takes them from Steam on your PC, so install Steam on the PC for these to work. Existing users get it with “Update”. Needs a Moonlight build with microphone support.
