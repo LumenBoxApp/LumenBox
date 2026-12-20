@@ -444,7 +444,7 @@ sealed class SessionEngine(Settings settings)
                             var detail = string.IsNullOrWhiteSpace(reason)
                                 ? "Make sure concurrent RDP sessions (TermWrap/RDPWrap) are enabled on this PC."
                                 : reason;
-                            return (false, $"The RDP loopback client disconnected before the Windows session became active: {detail}");
+                            return (false, $"The RDP loopback client disconnected before the Windows session became active: {detail}{NoteSingleSessionLimit(reason, log)}");
                         }
                     }
 
@@ -460,10 +460,11 @@ sealed class SessionEngine(Settings settings)
                         var extra = string.IsNullOrWhiteSpace(reason)
                             ? "On Windows 11 Pro/Home, concurrent sessions require multi-session RDP (TermWrap)."
                             : $"Last RDP status: {reason}";
-                        return (false, $"Timed out after 60 s waiting for Windows to open an active session for '{def.WindowsUser}'. {extra}");
+                        return (false, $"Timed out after 60 s waiting for Windows to open an active session for '{def.WindowsUser}'. {extra}{NoteSingleSessionLimit(null, log)}");
                     }
 
                     log($"Windows session {sessionId} is active.");
+                    TermSrvPatcher.ClearExternalWrapperFailed();
                     SaveRuntime(def.Name, new RuntimeState { RdpPid = rdpPid, RdpStartTicksUtc = rdpStartTicksUtc, SunshinePid = prev?.SunshinePid, SessionId = sessionId });
 
                     // Wait for Windows shell initialization (especially important on first logon while profsvc creates the profile).
@@ -1485,6 +1486,24 @@ sealed class SessionEngine(Settings settings)
             FileSystemAclExtensions.CreateDirectory(sec, dirPath);
         else
             di.SetAccessControl(sec);
+    }
+
+    /// <summary>
+    /// When a Windows user's session is logged off (or never appears) before it becomes active while an external
+    /// TermService wrapper is configured, the usual cause is that the wrapper doesn't support this Windows build, so
+    /// Windows still allows one session. Marks the wrapper for System health and returns a hint for the error message.
+    /// </summary>
+    private static string NoteSingleSessionLimit(string? rdpReason, Action<string> log)
+    {
+        var wrapper = TermSrvPatcher.GetExternalWrapperFile();
+        if (wrapper is null) return string.Empty;
+        bool limitLike = string.IsNullOrWhiteSpace(rdpReason)
+            || rdpReason.Contains("extended=12", StringComparison.OrdinalIgnoreCase)
+            || rdpReason.Contains("1288", StringComparison.Ordinal)
+            || rdpReason.Contains("licensing", StringComparison.OrdinalIgnoreCase);
+        if (!limitLike) return string.Empty;
+        TermSrvPatcher.MarkExternalWrapperFailed(wrapper, log);
+        return $" Windows still seems to allow only one session: the TermService wrapper on this PC ({wrapper}) may not support this Windows build. Open System health and click “Use LumenBox's wrapper”.";
     }
 
     private static void EnsureHostRdpConfigured(Action<string> log)

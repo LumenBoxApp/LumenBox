@@ -1462,5 +1462,6 @@
   "Apps…": "Apps…",
   "Check system health and repair session prerequisites": "Comprobar el estado del sistema y reparar lo que necesitan las sesiones",
   "Health": "Estado",
-  "Manage the apps shown in Moonlight for {0}.": "Gestiona las apps que se ven en Moonlight para {0}."
+  "Manage the apps shown in Moonlight for {0}.": "Gestiona las apps que se ven en Moonlight para {0}.",
+  "Use LumenBox's wrapper": "Usar el wrapper de LumenBox"
 }

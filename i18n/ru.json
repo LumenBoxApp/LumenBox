@@ -1462,5 +1462,6 @@
   "Apps…": "Приложения…",
   "Check system health and repair session prerequisites": "Проверить состояние системы и исправить то, что нужно сеансам",
   "Health": "Состояние",
-  "Manage the apps shown in Moonlight for {0}.": "Управление приложениями, которые Moonlight показывает для {0}."
+  "Manage the apps shown in Moonlight for {0}.": "Управление приложениями, которые Moonlight показывает для {0}.",
+  "Use LumenBox's wrapper": "Использовать обёртку LumenBox"
 }

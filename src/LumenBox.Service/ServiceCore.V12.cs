@@ -98,16 +98,32 @@ sealed partial class ServiceCore
         });
 
         // 2. LumenTermWrap / TermWrap
-        var (wrapReady, wrapDetail) = InspectTermWrap();
-        items.Add(new HealthItem
+        var failedWrapper = TermSrvPatcher.GetFailedExternalWrapper();
+        if (failedWrapper is not null)
         {
-            Id = "termwrap",
-            Name = "Concurrent Sessions (LumenTermWrap / TermWrap)",
-            Status = wrapReady ? "ok" : "warn",
-            Detail = wrapDetail,
-            Fixable = !wrapReady,
-            FixLabel = wrapReady ? null : "Enable",
-        });
+            items.Add(new HealthItem
+            {
+                Id = "termwrap",
+                Name = "Concurrent Sessions (LumenTermWrap / TermWrap)",
+                Status = "error",
+                Detail = $"{failedWrapper} is installed, but Windows still allowed only one session on the last start: it may not support this Windows build",
+                Fixable = true,
+                FixLabel = "Use LumenBox's wrapper",
+            });
+        }
+        else
+        {
+            var (wrapReady, wrapDetail) = InspectTermWrap();
+            items.Add(new HealthItem
+            {
+                Id = "termwrap",
+                Name = "Concurrent Sessions (LumenTermWrap / TermWrap)",
+                Status = wrapReady ? "ok" : "warn",
+                Detail = wrapDetail,
+                Fixable = !wrapReady,
+                FixLabel = wrapReady ? null : "Enable",
+            });
+        }
 
         // 3. LumenRds.dll registration
         var (rdsStatus, rdsDetail, rdsFixable) = InspectLumenRds();
@@ -176,7 +192,8 @@ sealed partial class ServiceCore
 
         if (t is "termwrap" or "all")
         {
-            var res = TermSrvPatcher.EnsureUnlocked(allowServiceRestart: true);
+            var res = TermSrvPatcher.EnsureUnlocked(allowServiceRestart: true,
+                replaceExternal: TermSrvPatcher.GetFailedExternalWrapper() is not null);
             log.Add(res.Message);
             if (res.Status is TermSrvStatus.Failed or TermSrvStatus.WrapperMissing)
                 anyError = true;

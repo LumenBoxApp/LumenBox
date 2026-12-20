@@ -76,6 +76,13 @@ function Enable-LbTermSrvMultiSession([string]$Dir) {
 
         # Respect any existing external wrapper (e.g. TermWrap.dll, rdpwrap.dll) already installed on this PC.
         $externalActive = $currentFile -and ($currentFile -ine 'termsrv.dll') -and ($currentFile -ine 'LumenTermWrap.dll') -and (Test-Path -LiteralPath $currentExpanded)
+        # Unless LumenBox saw it fail: a Windows user's session was logged off because Windows still allowed one session.
+        $failedWrapper = $paramsKey.GetValue('LumenBoxFailedWrapper')
+        $replaceExternal = $externalActive -and $failedWrapper -and ([string]$failedWrapper -ieq $currentFile)
+        if ($replaceExternal) {
+            Write-Step "External wrapper $currentFile didn't allow concurrent sessions on this Windows build; replacing it with LumenTermWrap.dll."
+            $externalActive = $false
+        }
 
         # Ensure TermService is not Disabled (4 -> 3 Manual).
         $svcKey = $tsReg.OpenSubKey('SYSTEM\CurrentControlSet\Services\TermService', $true)
@@ -117,7 +124,11 @@ function Enable-LbTermSrvMultiSession([string]$Dir) {
         $unloadOnStop = $paramsKey.GetValue('ServiceDllUnloadOnStop')
         $alreadySet = ($currentExpanded -ieq $wrapperPath) -and ($unloadOnStop -eq 1)
         if (-not $alreadySet) {
-            if ($null -eq $paramsKey.GetValue('LumenBoxOriginalServiceDll')) {
+            if ($replaceExternal) {
+                # The replaced wrapper didn't work, so uninstalling should bring back Windows' own DLL.
+                $paramsKey.SetValue('LumenBoxOriginalServiceDll', '%SystemRoot%\System32\termsrv.dll', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+                $paramsKey.DeleteValue('LumenBoxFailedWrapper', $false)
+            } elseif ($null -eq $paramsKey.GetValue('LumenBoxOriginalServiceDll')) {
                 $backupVal = if ([string]::IsNullOrWhiteSpace($currentRaw) -or ($currentFile -ieq 'LumenTermWrap.dll')) {
                     '%SystemRoot%\System32\termsrv.dll'
                 } else {

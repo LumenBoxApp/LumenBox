@@ -1462,5 +1462,6 @@
   "Apps…": "应用…",
   "Check system health and repair session prerequisites": "检查系统状态并修复会话所需的组件",
   "Health": "状态",
-  "Manage the apps shown in Moonlight for {0}.": "管理 Moonlight 中为 {0} 显示的应用。"
+  "Manage the apps shown in Moonlight for {0}.": "管理 Moonlight 中为 {0} 显示的应用。",
+  "Use LumenBox's wrapper": "使用 LumenBox 的包装器"
 }

@@ -28,6 +28,7 @@ internal static class TermSrvPatcher
     private const string RdpTcpKeyPath = @"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp";
     private const string WrapperDllName = "LumenTermWrap.dll";
     private const string BackupValueName = "LumenBoxOriginalServiceDll";
+    private const string FailedWrapperValueName = "LumenBoxFailedWrapper";
     private const string DefaultTermSrvDll = @"%SystemRoot%\System32\termsrv.dll";
 
     private const uint SC_MANAGER_CONNECT = 0x0001;
@@ -88,11 +89,82 @@ internal static class TermSrvPatcher
         }
     }
 
+    /// <summary>File name of the external wrapper TermService is configured with (TermWrap.dll, rdpwrap.dll...), or null.</summary>
+    public static string? GetExternalWrapperFile()
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var p = hklm.OpenSubKey(TermServiceParamsKeyPath);
+            var raw = p?.GetValue("ServiceDll", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+            var file = Path.GetFileName(expanded);
+            if (file.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase) || file.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return File.Exists(expanded) ? file : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Records that Windows still allowed only one session while the current external wrapper was configured
+    /// (a Windows user's session was logged off before it became active). Health then offers LumenTermWrap instead,
+    /// and the installer stops respecting that wrapper.
+    /// </summary>
+    public static void MarkExternalWrapperFailed(string wrapperFile, Action<string>? log = null)
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var p = hklm.OpenSubKey(TermServiceParamsKeyPath, writable: true);
+            if (p is null) return;
+            p.SetValue(FailedWrapperValueName, wrapperFile, RegistryValueKind.String);
+            log?.Invoke($"Windows still allows only one session with {wrapperFile}; it may not support this Windows build.");
+        }
+        catch { }
+    }
+
+    /// <summary>Clears the failed-wrapper mark (a session became active, so concurrent sessions work).</summary>
+    public static void ClearExternalWrapperFailed()
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var p = hklm.OpenSubKey(TermServiceParamsKeyPath, writable: true);
+            if (p?.GetValue(FailedWrapperValueName) is not null)
+                p.DeleteValue(FailedWrapperValueName, throwOnMissingValue: false);
+        }
+        catch { }
+    }
+
+    /// <summary>The external wrapper currently configured, if it was marked as not working; otherwise null.</summary>
+    public static string? GetFailedExternalWrapper()
+    {
+        var current = GetExternalWrapperFile();
+        if (current is null) return null;
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var p = hklm.OpenSubKey(TermServiceParamsKeyPath);
+            var failed = p?.GetValue(FailedWrapperValueName) as string;
+            return failed is not null && failed.Equals(current, StringComparison.OrdinalIgnoreCase) ? current : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Ensures TermService is unlocked for concurrent sessions on Windows 10/11 Home &amp; Pro.
-    /// Leaves existing external wrappers (TermWrap/RDPWrap) untouched.
+    /// Leaves existing external wrappers (TermWrap/RDPWrap) untouched, unless <paramref name="replaceExternal"/> is set:
+    /// then LumenTermWrap.dll takes its place and Windows' own termsrv.dll becomes the value restored on uninstall.
     /// </summary>
-    public static TermSrvResult EnsureUnlocked(Action<string>? log = null, bool allowServiceRestart = true)
+    public static TermSrvResult EnsureUnlocked(Action<string>? log = null, bool allowServiceRestart = true, bool replaceExternal = false)
     {
         try
         {
@@ -108,10 +180,11 @@ internal static class TermSrvPatcher
             var currentFile = string.IsNullOrWhiteSpace(currentExpanded) ? string.Empty : Path.GetFileName(currentExpanded);
 
             // Respect any existing external wrapper (e.g. Duo's TermWrap.dll or RDPWrap's rdpwrap.dll).
-            if (!string.IsNullOrEmpty(currentFile)
+            bool externalActive = !string.IsNullOrEmpty(currentFile)
                 && !currentFile.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase)
                 && !currentFile.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase)
-                && File.Exists(currentExpanded))
+                && File.Exists(currentExpanded);
+            if (externalActive && !replaceExternal)
             {
                 EnsureTermServiceNotDisabled(hklm, log);
                 EnsureRdpRegistrySettings(hklm, log);
@@ -146,7 +219,14 @@ internal static class TermSrvPatcher
             }
 
             // Preserve original ServiceDll (if not already backed up) so Uninstall can restore it cleanly.
-            if (paramsKey.GetValue(BackupValueName) is null)
+            // A replaced external wrapper didn't work, so Windows' own DLL is what uninstalling should bring back.
+            if (externalActive)
+            {
+                paramsKey.SetValue(BackupValueName, DefaultTermSrvDll, RegistryValueKind.ExpandString);
+                paramsKey.DeleteValue(FailedWrapperValueName, throwOnMissingValue: false);
+                log?.Invoke($"Replacing the external TermService wrapper {currentFile} with {WrapperDllName}.");
+            }
+            else if (paramsKey.GetValue(BackupValueName) is null)
             {
                 var backupVal = string.IsNullOrWhiteSpace(currentRaw) ||
                     currentFile.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase)
