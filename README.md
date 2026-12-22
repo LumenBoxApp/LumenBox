@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://lumenboxapp.github.io/"><b>Website</b></a> ·
-  <a href="#-new-in-12"><b>New in 1.2</b></a> ·
+  <a href="#-new-in-13"><b>New in 1.3</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-play-with-friends"><b>Play with friends</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
@@ -69,6 +69,14 @@
 <p align="center">
   <img src="assets/readme/app-section.png" width="560" alt="A user card in LumenBox">
 </p>
+
+## 🆕 New in 1.3
+
+- **Windows users work again on recent Windows 11 updates.** If the session closed after about 30 seconds with “session logged off (extended=12)”, this version fixes it: install it over the one you have and start the user again.
+- **System health tells the truth:** if a Windows update isn't supported yet, or an antivirus removed a file LumenBox needs, it now says so instead of showing everything as active. If RDP Wrapper or TermWrap is installed but doesn't work, it offers to replace it.
+- **Clean uninstall:** every user is shut down and their ports are closed, Steam opens normally again and Remote Desktop goes back to how it was before LumenBox.
+- **Sunshine apps:** the editor no longer loses apps that had an option saved as text.
+- **Translated messages:** System health and everything about Windows users now show in your language.
 
 ## 🆕 New in 1.2
 
