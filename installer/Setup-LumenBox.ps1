@@ -97,6 +97,8 @@ function Enable-LbTermSrvMultiSession([string]$Dir) {
         # Enable RDP and multi-session settings (including WinStations\RDP-Tcp for Windows 10/11 Home).
         $tsCtrl = $tsReg.OpenSubKey('SYSTEM\CurrentControlSet\Control\Terminal Server', $true)
         if ($tsCtrl) {
+            # If Remote Desktop was off, uninstalling turns it off again.
+            if ($tsCtrl.GetValue('fDenyTSConnections') -eq 1) { $paramsKey.SetValue('LumenBoxRemoteDesktopWasOff', 1, [Microsoft.Win32.RegistryValueKind]::DWord) }
             $tsCtrl.SetValue('fDenyTSConnections', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
             $tsCtrl.SetValue('fSingleSessionPerUser', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
             $tsCtrl.Dispose()
@@ -205,6 +207,53 @@ function Unregister-LbLumenRds([string]$Dir) {
     } finally {
         $tsReg.Dispose()
     }
+}
+
+function Stop-LbUsers {
+    <# Turns off every isolated user (light VMs and Windows user sessions). Without the service nobody could do it later:
+       their Sunshine would stay on, reachable from the network. #>
+    if (-not $InstallDir) { return }
+    $module = Join-Path $InstallDir 'LumenBox\LumenBox.psm1'
+    if (-not (Test-Path -LiteralPath $module)) { Write-Step "Can't find the module: users that are on stay on."; return }
+    # Stop-LbService may have stopped it, and the sessions are signed out through it.
+    Start-Service TermService -ErrorAction SilentlyContinue
+    Import-Module $module -Force -DisableNameChecking
+    & (Get-Module LumenBox) {
+        foreach ($i in @(Get-LbAllInstances)) {
+            try {
+                $backend = Get-LbBackend $i
+                $on = switch ($backend) {
+                    'Session' { $true }   # also clears a Sunshine or a disconnected session left behind
+                    'Hcs' { $i.VmId -and (Get-LbLiteVmState $i.VmId) -eq 'Running' }
+                    default { $false }
+                }
+                if ($on) { Stop-LumenBox -Name $i.Name *>&1 }
+                # The service puts them back when the user starts again.
+                if ($backend -eq 'Session') { Remove-LbInstancePorts -Instance $i }
+            } catch { "Warning: I couldn't shut down '$($i.Name)': $($_.Exception.Message)" }
+        }
+    } | ForEach-Object { Write-Step ([string]$_) }
+}
+
+function Remove-LbSteamProxy {
+    <# Steam is started through LumenBox.exe while there are Windows users: without the program, Steam wouldn't open for anyone. #>
+    $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\steam.exe'
+    $dbg = (Get-ItemProperty -LiteralPath $ifeo -Name Debugger -ErrorAction SilentlyContinue).Debugger
+    if ($dbg -and $dbg -like '*LumenBox.exe*') {
+        Remove-ItemProperty -LiteralPath $ifeo -Name Debugger
+        Write-Step 'Steam starts directly again.'
+    }
+}
+
+function Restore-LbRemoteDesktop {
+    <# Turns Remote Desktop off again if it was off before LumenBox. #>
+    $params = 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters'
+    $wasOff = (Get-ItemProperty -LiteralPath $params -Name LumenBoxRemoteDesktopWasOff -ErrorAction SilentlyContinue).LumenBoxRemoteDesktopWasOff
+    if ($wasOff -eq 1) {
+        Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 1 -Type DWord
+        Write-Step 'Remote Desktop is off again, as it was before LumenBox.'
+    }
+    foreach ($n in 'LumenBoxRemoteDesktopWasOff', 'LumenBoxFailedWrapper') { Remove-ItemProperty -LiteralPath $params -Name $n -ErrorAction SilentlyContinue }
 }
 
 function Restore-LbTermSrvServiceDll {
@@ -384,6 +433,8 @@ try {
         }
         'Uninstall' {
             Stop-LbService
+            try { Stop-LbUsers }
+            catch { Write-Step "Warning: could not shut down the isolated users: $($_.Exception.Message)" }
             if ($RemoveData) {
                 $module = if ($InstallDir) { Join-Path $InstallDir 'LumenBox\LumenBox.psm1' }
                 if ($module -and (Test-Path $module)) {
@@ -398,6 +449,10 @@ try {
             catch { Write-Step "Warning: could not unregister LumenRds.dll: $($_.Exception.Message)" }
             try { Restore-LbTermSrvServiceDll }
             catch { Write-Step "Warning: could not restore TermService ServiceDll: $($_.Exception.Message)" }
+            try { Restore-LbRemoteDesktop }
+            catch { Write-Step "Warning: could not restore the Remote Desktop setting: $($_.Exception.Message)" }
+            try { Remove-LbSteamProxy }
+            catch { Write-Step "Warning: could not remove the Steam redirection: $($_.Exception.Message)" }
             # Firewall rules the service creates (Wake-on-LAN listener and web panel).
             foreach ($rule in 'LumenBox Wake-on-LAN', 'LumenBox web panel') { & netsh.exe advfirewall firewall delete rule name="$rule" | Out-Null }
             if (Test-Path $dataDir) { Remove-Item $dataDir -Recurse -Force -ErrorAction SilentlyContinue }

@@ -983,7 +983,7 @@ function Uninstall-LumenBoxHost {
     }
     foreach ($d in $p.Zygote, $p.Instances, $p.Logs) { if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } }
     # Only what LumenBox creates: the data folder may be one the user also keeps other things in (even a drive's root).
-    foreach ($n in 'templates', 'library', 'warp', 'tmp', 'session-sunshine', 'app-settings.json', 'webpanel.json', 'gamepads.json') {
+    foreach ($n in 'templates', 'library', 'warp', 'tmp', 'session-sunshine', 'app-settings.json', 'webpanel.json', 'gamepads.json', 'steam-sessions.json') {
         $f = Join-Path $p.Root $n
         if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -2432,6 +2432,16 @@ function Remove-LumenBox {
     } elseif ($i -and (Get-LbBackend $i) -eq 'Session') {
         try { Stop-LbSession -Instance $i } catch { Write-Warning "I couldn't stop session '$Name': $(Get-LbErrorText $_)" }
         if ($i.PSObject.Properties.Name -contains 'ManagedWindowsUser' -and $i.ManagedWindowsUser -eq $true -and $i.WindowsUser) {
+            # Its profile folder (C:\Users\<user>) too, while its SID can still be resolved.
+            try {
+                $sid = (New-Object Security.Principal.NTAccount($env:COMPUTERNAME, [string]$i.WindowsUser)).Translate([Security.Principal.SecurityIdentifier]).Value
+                for ($t = 0; $t -lt 10; $t++) {
+                    $prof = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction SilentlyContinue
+                    if (-not $prof) { break }
+                    if (-not $prof.Loaded -and -not $prof.Special) { $prof | Remove-CimInstance -ErrorAction Stop; break }
+                    Start-Sleep -Seconds 1
+                }
+            } catch { Write-Warning "I couldn't delete the profile folder of '$($i.WindowsUser)': $(Get-LbErrorText $_)" }
             try {
                 if (Get-Command Remove-LocalUser -ErrorAction SilentlyContinue) {
                     Remove-LocalUser -Name ([string]$i.WindowsUser) -ErrorAction Stop

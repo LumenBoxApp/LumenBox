@@ -362,6 +362,7 @@ sealed class SessionEngine(Settings settings)
             EnsureLocalGroupMembership(def.WindowsUser, WellKnownSidType.BuiltinAdministratorsSid, "Administrators", log);
         }
         EnsureRemoteDesktopUser(def.WindowsUser, log);
+        EnsureFirewallRules(def.Name, port, log);
 
         var prev = LoadRuntime(def.Name);
         int sessionId = 0;
@@ -387,7 +388,7 @@ sealed class SessionEngine(Settings settings)
                 await CleanupRdpHelperAsync(def.Name, prev?.RdpPid, prev?.RdpStartTicksUtc, log, gracefulMs: 500);
 
                 // Prefer LumenRds custom RDS protocol listener when available; fall back to RDP loopback on any failure.
-                if (EnsureLumenRdsRegistered(log))
+                if (EnsureLumenRdsRegistered(log) && IsLumenRdsListening())
                 {
                     int? ldsSid = await TryStartSessionViaLumenRdsAsync(
                         def.WindowsUser, password, def.SessionWidth, def.SessionHeight, log, ct);
@@ -1489,19 +1490,23 @@ sealed class SessionEngine(Settings settings)
     }
 
     /// <summary>
-    /// When a Windows user's session is logged off (or never appears) before it becomes active while an external
-    /// TermService wrapper is configured, the usual cause is that the wrapper doesn't support this Windows build, so
-    /// Windows still allows one session. Marks the wrapper for System health and returns a hint for the error message.
+    /// When a Windows user's session is logged off (or never appears) before it becomes active, the usual cause is that
+    /// the TermService wrapper doesn't support this Windows build, so Windows still allows one session. Marks an
+    /// external wrapper for System health and returns a hint for the error message.
     /// </summary>
     private static string NoteSingleSessionLimit(string? rdpReason, Action<string> log)
     {
-        var wrapper = TermSrvPatcher.GetExternalWrapperFile();
-        if (wrapper is null) return string.Empty;
         bool limitLike = string.IsNullOrWhiteSpace(rdpReason)
             || rdpReason.Contains("extended=12", StringComparison.OrdinalIgnoreCase)
             || rdpReason.Contains("1288", StringComparison.Ordinal)
             || rdpReason.Contains("licensing", StringComparison.OrdinalIgnoreCase);
         if (!limitLike) return string.Empty;
+        var wrapper = TermSrvPatcher.GetExternalWrapperFile();
+        if (wrapper is null)
+        {
+            var problem = TermSrvPatcher.GetLumenWrapperProblem();
+            return problem is null ? string.Empty : " " + problem;
+        }
         TermSrvPatcher.MarkExternalWrapperFailed(wrapper, log);
         return $" Windows still seems to allow only one session: the TermService wrapper on this PC ({wrapper}) may not support this Windows build. Open System health and click “Use LumenBox's wrapper”.";
     }
@@ -1509,13 +1514,16 @@ sealed class SessionEngine(Settings settings)
     private static void EnsureHostRdpConfigured(Action<string> log)
     {
         var termRes = TermSrvPatcher.EnsureUnlocked(log);
-        if (termRes.Status == TermSrvStatus.Failed)
+        if (termRes.Status is TermSrvStatus.Failed)
             log("Warning: " + termRes.Message);
+        else if (termRes.Status is not TermSrvStatus.AlreadyUnlockedExternal && TermSrvPatcher.GetLumenWrapperProblem() is { } problem)
+            log("Warning: " + problem);
 
         try
         {
             using (var ts = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Terminal Server", writable: true))
             {
+                if (ts is not null) TermSrvPatcher.RememberRemoteDesktopWasOff(Registry.LocalMachine, ts);
                 ts?.SetValue("fDenyTSConnections", 0, RegistryValueKind.DWord);
                 ts?.SetValue("fSingleSessionPerUser", 0, RegistryValueKind.DWord);
             }
@@ -1579,6 +1587,14 @@ sealed class SessionEngine(Settings settings)
         public int HResult;
         public uint SessionId;
         public uint Win32Error;
+    }
+
+    /// <summary>Whether TermService has loaded LumenRds.dll and its control pipe is there (being registered doesn't mean it is).</summary>
+    internal static bool IsLumenRdsListening()
+    {
+        // Listing the pipes doesn't connect to it, unlike File.Exists.
+        try { return Directory.EnumerateFiles(@"\\.\pipe\", LumenRdsPipeName).Any(); }
+        catch { return false; }
     }
 
     private static bool EnsureLumenRdsRegistered(Action<string> log)
@@ -1843,6 +1859,14 @@ sealed class SessionEngine(Settings settings)
             log($"Warning: firewall rule command returned TCP={rcTcp}, UDP={rcUdp}.");
         else
             log($"Firewall rules opened (TCP {tcp}, UDP {udp}).");
+    }
+
+    /// <summary>Puts the rules back if they are missing (uninstalling LumenBox but keeping the data removes them).</summary>
+    private static void EnsureFirewallRules(string name, int port, Action<string> log)
+    {
+        if (RunNetsh($"advfirewall firewall show rule name=\"LumenBox Session {name} TCP\"") != 0
+            || RunNetsh($"advfirewall firewall show rule name=\"LumenBox Session {name} UDP\"") != 0)
+            SetFirewallRules(name, port, log);
     }
 
     private static void RemoveFirewallRules(string name)
@@ -2648,7 +2672,7 @@ sealed class SessionEngine(Settings settings)
             usri1_comment = "Managed by LumenBox",
         };
         int rc = NetUserAdd(null, 1, ref ui, out _);
-        if (rc == 2224) return (false, $"A Windows user called '{username}' already exists. Choose another name or select “Existing Windows account”.");
+        if (rc == 2224) return (false, $"A Windows user called '{username}' already exists. Choose another name or select “Use existing account”.");
         if (rc != 0) return (false, $"Could not create local Windows user '{username}' (NetUserAdd error {rc}).");
 
         EnsureLocalGroupMembership(username, WellKnownSidType.BuiltinUsersSid, "Users", log);

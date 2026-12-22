@@ -29,6 +29,7 @@ internal static class TermSrvPatcher
     private const string WrapperDllName = "LumenTermWrap.dll";
     private const string BackupValueName = "LumenBoxOriginalServiceDll";
     private const string FailedWrapperValueName = "LumenBoxFailedWrapper";
+    private const string RemoteDesktopWasOffValueName = "LumenBoxRemoteDesktopWasOff";
     private const string DefaultTermSrvDll = @"%SystemRoot%\System32\termsrv.dll";
 
     private const uint SC_MANAGER_CONNECT = 0x0001;
@@ -69,7 +70,10 @@ internal static class TermSrvPatcher
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CloseServiceHandle(IntPtr handle);
 
-    /// <summary>Returns true if TermService\Parameters\ServiceDll points to an existing wrapper DLL (not raw termsrv.dll).</summary>
+    /// <summary>
+    /// Returns true if TermService\Parameters\ServiceDll points to an existing wrapper DLL (not raw termsrv.dll) and,
+    /// when it is LumenTermWrap.dll, it can unlock this PC's termsrv.dll.
+    /// </summary>
     public static bool IsConcurrentRdpReady()
     {
         try
@@ -81,11 +85,60 @@ internal static class TermSrvPatcher
 
             var expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
             var file = Path.GetFileName(expanded);
-            return !file.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase) && File.Exists(expanded);
+            if (file.Equals("termsrv.dll", StringComparison.OrdinalIgnoreCase) || !File.Exists(expanded)) return false;
+            return !file.Equals(WrapperDllName, StringComparison.OrdinalIgnoreCase) || GetLumenWrapperProblem() is null;
         }
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Why LumenTermWrap.dll can't allow concurrent sessions on this PC (missing file, or a termsrv.dll it doesn't
+    /// recognize), or null if it can. The DLL answers for itself: it runs its own search on termsrv.dll without
+    /// loading it as code or changing anything.
+    /// </summary>
+    public static string? GetLumenWrapperProblem()
+    {
+        var wrapperPath = Path.Combine(AppContext.BaseDirectory, WrapperDllName);
+        if (!File.Exists(wrapperPath))
+            return $"{WrapperDllName} is missing from the LumenBox folder. An antivirus may have removed it: check its protection history and install LumenBox again.";
+
+        IntPtr module = IntPtr.Zero;
+        try
+        {
+            module = NativeLibrary.Load(wrapperPath);
+            if (!NativeLibrary.TryGetExport(module, "LumenTermWrapProbe", out var export)) return null;
+            var flags = Marshal.GetDelegateForFunctionPointer<ProbeDelegate>(export)(null);
+            const uint fileRead = 1, sessionLimitFound = 2;
+            if ((flags & fileRead) == 0 || (flags & sessionLimitFound) != 0) return null;
+            return $"{WrapperDllName} doesn't support this version of Windows yet (build {Environment.OSVersion.Version.Build}, termsrv.dll {GetTermSrvVersion()}), so Windows allows only one session. Please report it on GitHub with those numbers.";
+        }
+        catch (Exception ex)
+        {
+            return $"{WrapperDllName} could not be loaded: {ex.Message}";
+        }
+        finally
+        {
+            // Don't keep the file in use: an update has to be able to replace it.
+            if (module != IntPtr.Zero) NativeLibrary.Free(module);
+        }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)]
+    private delegate uint ProbeDelegate(string? path);
+
+    private static string GetTermSrvVersion()
+    {
+        try
+        {
+            var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(Environment.SystemDirectory, "termsrv.dll"));
+            return $"{v.FileBuildPart}.{v.FilePrivatePart}";
+        }
+        catch
+        {
+            return "?";
         }
     }
 
@@ -305,12 +358,21 @@ internal static class TermSrvPatcher
         }
     }
 
+    /// <summary>Call before allowing Remote Desktop connections: if they were off, uninstalling turns them off again (Setup-LumenBox.ps1).</summary>
+    public static void RememberRemoteDesktopWasOff(RegistryKey hklm, RegistryKey terminalServer)
+    {
+        if (terminalServer.GetValue("fDenyTSConnections") is not int deny || deny == 0) return;
+        using var paramsKey = hklm.CreateSubKey(TermServiceParamsKeyPath, writable: true);
+        paramsKey?.SetValue(RemoteDesktopWasOffValueName, 1, RegistryValueKind.DWord);
+    }
+
     private static void EnsureRdpRegistrySettings(RegistryKey hklm, Action<string>? log)
     {
         using (var ts = hklm.OpenSubKey(TerminalServerKeyPath, writable: true))
         {
             if (ts is not null)
             {
+                RememberRemoteDesktopWasOff(hklm, ts);
                 ts.SetValue("fDenyTSConnections", 0, RegistryValueKind.DWord);
                 ts.SetValue("fSingleSessionPerUser", 0, RegistryValueKind.DWord);
             }

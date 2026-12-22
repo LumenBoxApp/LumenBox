@@ -1,5 +1,17 @@
 # LumenBox changelog
 
+## 1.3.0 (2026-12-22)
+
+- **Fixed: Windows users couldn't start on recent Windows 11 updates** ([#3](https://github.com/LumenBoxApp/LumenBox/issues/3)). The session closed after about 30 seconds with “session logged off (extended=12)”, because Windows still allowed only one session: recent updates changed the code LumenBox's wrapper looks for, and it did nothing without saying so. It now recognizes the new code, and no longer depends on fixed positions, so it should also stand up better to future updates.
+- **Fixed: Steam didn't open after uninstalling LumenBox** if you had Windows users and kept their data. Steam was still being started through LumenBox, which was no longer there.
+- **Fixed: uninstalling and keeping the data left users running.** Their Sunshine stayed on and reachable from the network. Uninstalling now shuts every user down and closes their firewall ports (they open again if you reinstall and start the user).
+- Uninstalling turns Remote Desktop off again if it was off before LumenBox (for installations from this version on). When the data is deleted, the profile folders of the Windows accounts LumenBox created go too.
+- System health and the log now say when concurrent sessions can't work and why: this version of Windows isn't supported yet, or `LumenTermWrap.dll` is missing (for example, removed by an antivirus). Before, System health showed it as active.
+- If another TermService wrapper is installed (TermWrap, RDP Wrapper) and Windows still allows only one session, System health offers to use LumenBox's wrapper instead, and the installer replaces it.
+- System health and the messages about Windows users are now translated; they were always in English.
+- Fixed: the Sunshine apps editor could leave out some apps, and lose them when saving, if one had been saved with an option as text (for example, “run as administrator”).
+- Windows users start a little sooner: LumenBox no longer waits for its own session protocol when Windows hasn't loaded it.
+
 ## 1.2.0 (2026-12-18)
 
 - **Voice chat from Moonlight in VM users:** the client's microphone now reaches the VM as “Steam Streaming Microphone”, at the right pitch (stereo 48 kHz), at 0 dB and without echo. Desktop sound goes through “Steam Streaming Speakers” while streaming, because the VB-CABLE loopback was silent in these VMs. Both drivers are Valve's and are not bundled: LumenBox takes them from Steam on your PC, so install Steam on the PC for these to work. Existing users get it with “Update”. Needs a Moonlight build that can send the microphone, such as LumenBox's own ([Mau8283/moonlight-qt](https://github.com/Mau8283/moonlight-qt/releases/tag/lumenbox-050bc1c)), which the friend program now installs; the microphone stays off until it is turned on in Moonlight's settings.

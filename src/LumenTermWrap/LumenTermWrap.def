@@ -1,3 +1,4 @@
 EXPORTS
     ServiceMain
     SvchostPushServiceGlobals
+    LumenTermWrapProbe

@@ -51,6 +51,7 @@ class ToolWindow : Window
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         SourceInitialized += (_, _) => DarkTitleBar.Apply(this);
         Closing += (_, e) => e.Cancel = _busy;
+        SizeChanged += (_, _) => KeepOnScreen();
 
         var root = new Grid { Margin = new Thickness(26, 22, 26, 22) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -85,6 +86,17 @@ class ToolWindow : Window
         Grid.SetRow(Buttons, 3);
         root.Children.Add(Buttons);
         Content = root;
+    }
+
+    /// <summary>Content that loads once the window is open makes it grow downwards: moves it up if its buttons would end up off the screen.</summary>
+    private void KeepOnScreen()
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero || PresentationSource.FromVisual(this)?.CompositionTarget is not { } target) return;
+        var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+        var scale = target.TransformFromDevice.M22;
+        var bottom = area.Bottom * scale;
+        if (Top + ActualHeight > bottom) Top = Math.Max(area.Top * scale, bottom - ActualHeight);
     }
 
     /// <summary>While on, the buttons marked with <see cref="Lockable"/> are disabled and the window doesn't close.</summary>

@@ -105,14 +105,14 @@ sealed class HealthWindow : ToolWindow
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(new TextBlock
             {
-                Text = L.T(item.Name),
+                Text = L.Translate(item.Name),
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
             });
             info.Children.Add(new TextBlock
             {
-                Text = item.Detail,
+                Text = L.Translate(item.Detail),
                 FontSize = 11.5,
                 Foreground = (Brush)Res["Muted"],
                 TextWrapping = TextWrapping.Wrap,

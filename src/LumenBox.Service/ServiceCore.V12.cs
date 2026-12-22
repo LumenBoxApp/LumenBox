@@ -114,14 +114,17 @@ sealed partial class ServiceCore
         else
         {
             var (wrapReady, wrapDetail) = InspectTermWrap();
+            // Without a working LumenTermWrap.dll there is nothing "Enable" could do.
+            var wrapProblem = !wrapReady ? TermSrvPatcher.GetLumenWrapperProblem() : null;
+            bool canEnable = !wrapReady && wrapProblem is null;
             items.Add(new HealthItem
             {
                 Id = "termwrap",
                 Name = "Concurrent Sessions (LumenTermWrap / TermWrap)",
-                Status = wrapReady ? "ok" : "warn",
-                Detail = wrapDetail,
-                Fixable = !wrapReady,
-                FixLabel = wrapReady ? null : "Enable",
+                Status = wrapReady ? "ok" : wrapProblem is null ? "warn" : "error",
+                Detail = wrapProblem ?? wrapDetail,
+                Fixable = canEnable,
+                FixLabel = canEnable ? "Enable" : null,
             });
         }
 
@@ -325,7 +328,7 @@ sealed partial class ServiceCore
             bool wsOk = string.Equals(clsid, V12LumenRdsClsid, StringComparison.OrdinalIgnoreCase);
 
             if (comOk && wsOk)
-                return ("ok", "Registered and active", false);
+                return ("ok", SessionEngine.IsLumenRdsListening() ? "Registered and active" : "Registered, not in use (sessions start through RDP loopback)", false);
 
             return ("warn", "Not registered (using RDP loopback fallback)", true);
         }
@@ -815,16 +818,16 @@ sealed partial class ServiceCore
             foreach (var item in arr)
             {
                 if (item is not JsonObject obj) continue;
-                var name = obj["name"]?.GetValue<string>()?.Trim();
+                var name = JsonText(obj["name"])?.Trim();
                 if (string.IsNullOrEmpty(name)) continue;
 
                 list.Add(new SunshineAppEntry
                 {
                     Name = name,
-                    Cmd = obj["cmd"]?.GetValue<string>(),
-                    WorkingDir = obj["working-dir"]?.GetValue<string>(),
-                    ImagePath = obj["image-path"]?.GetValue<string>(),
-                    Elevated = obj["elevated"]?.GetValue<bool>() == true,
+                    Cmd = JsonText(obj["cmd"]),
+                    WorkingDir = JsonText(obj["working-dir"]),
+                    ImagePath = JsonText(obj["image-path"]),
+                    Elevated = string.Equals(JsonText(obj["elevated"]), "true", StringComparison.OrdinalIgnoreCase),
                 });
             }
         }
@@ -832,6 +835,9 @@ sealed partial class ServiceCore
 
         return list;
     }
+
+    /// <summary>A simple JSON value as text: Sunshine accepts and writes booleans and numbers as strings too ("elevated": "true").</summary>
+    private static string? JsonText(JsonNode? node) => node is JsonValue v ? v.ToString() : null;
 
     private (bool Ok, string Message) SaveSessionApps(string instanceName, List<SunshineAppEntry> entries)
     {
@@ -875,7 +881,7 @@ sealed partial class ServiceCore
             {
                 foreach (var n in oldArr)
                 {
-                    if (n is JsonObject o && o["name"]?.GetValue<string>() is { Length: > 0 } nm)
+                    if (n is JsonObject o && JsonText(o["name"]) is { Length: > 0 } nm)
                         existingByName.TryAdd(nm.Trim(), o);
                 }
             }
